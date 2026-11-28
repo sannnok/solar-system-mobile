@@ -5,6 +5,8 @@
  * rig frame (see render/rig.js):
  *   H upper arm · U ulna · S forearm soft tissue (follows pronation partway)
  *   R radius (follows pronation fully) · M hand · T torso (offset from the shoulder)
+ *   Dd.p phalanx p of digit d (0 index … 3 little finger, 4 thumb; the thumb's
+ *        phalanx 0 is its metacarpal) — the hand muscles insert there
  * `r` is the belly radius, `t` the tendon radius, `belly` the stretch of the
  * path the belly occupies, `flat` how much it is flattened against the limb.
  * A point may carry a third element, an explicit outward direction, where the
@@ -260,4 +262,83 @@ export const MUSCLES = [
     pts: [['S', [0.36, 1.05, 0.08]], ['S', [0.28, 1.65, -0.22]], ['S', [0.08, 2.25, -0.36]], ['M', [-0.04, 0.12, -0.36]], ['M', [-0.1, 0.3, -0.34]]],
     r: 0.1, t: 0.03, belly: [0, 0.55], flat: 0.6,
   },
+  {
+    id: 'fpl',
+    name: 'Длинный сгибатель большого пальца',
+    short: 'Сгибатель большого',
+    latin: 'm. flexor pollicis longus',
+    role: 'Сгибает кончик большого пальца. В замке большие пальцы давят друг на друга именно им — и держат его, когда соперник тянет кисть на себя.',
+    train: 'Щипковый хват блинов, сгибание большого пальца против резинки, вис с упором большого пальца.',
+    // Deep on the front of the radius, through the carpal tunnel, to the tip of the thumb.
+    pts: [['R', [-0.12, 1.0, -0.1]], ['R', [-0.17, 1.9, -0.16]], ['M', [-0.15, 0.1, -0.12]], ['M', [-0.24, 0.36, -0.3]], ['D4.1', [0, 0.2, 0]], ['D4.2', [0, 0.12, 0]]],
+    r: 0.12, t: 0.028, belly: [0, 0.38], flat: 0.6,
+  },
+
+  // ── the hand itself ───────────────────────────────────────────────────────
+  {
+    id: 'thenar',
+    name: 'Мышцы возвышения большого пальца',
+    short: 'Тенар',
+    latin: 'mm. thenaris: abductor, flexor brevis, opponens pollicis',
+    role: 'Ставят большой палец напротив остальных и прижимают его. В захвате держат большой палец на пальце соперника: без них замок больших пальцев расползается.',
+    train: 'Щипковый хват, сжатие эспандера большим пальцем, удержание диска кончиками пальцев.',
+    pts: [['M', [-0.13, 0.1, -0.1]], ['M', [-0.21, 0.28, -0.24]], ['M', [-0.26, 0.42, -0.34]], ['D4.1', [0, 0.05, 0]]],
+    r: 0.11, t: 0.028, belly: [0.08, 0.8], flat: 0.6,
+  },
+  {
+    id: 'adductorPollicis',
+    name: 'Приводящая мышца большого пальца',
+    short: 'Приводящая большого',
+    latin: 'm. adductor pollicis',
+    role: 'Прижимает большой палец к ладони. Это главная сила замка больших пальцев: держит кисть соперника в «вилке» между большим и указательным.',
+    train: 'Щипковый хват, сжатие толстого грифа, вис на полотенце.',
+    // A fan from the middle metacarpal across the web space to the base of the thumb.
+    pts: [['M', [-0.12, 0.78, -0.04]], ['M', [-0.15, 0.6, -0.18]], ['M', [-0.2, 0.48, -0.3]], ['D4.1', [0, 0.03, 0]]],
+    r: 0.09, t: 0.026, belly: [0.05, 0.75], flat: 0.7,
+  },
+  {
+    id: 'hypothenar',
+    name: 'Мышцы возвышения мизинца',
+    short: 'Гипотенар',
+    latin: 'mm. hypothenaris: abductor, flexor brevis, opponens digiti minimi',
+    role: 'Держат край ладони со стороны мизинца и сгибают мизинец. В захвате мизинец — последний крючок на тыле кисти соперника.',
+    train: 'Хват толстой рукоятью, работа мизинцем на эспандере.',
+    pts: [['M', [-0.08, 0.12, 0.3]], ['M', [-0.13, 0.4, 0.34]], ['M', [-0.12, 0.72, 0.3]], ['D3.0', [0, 0.06, 0]]],
+    r: 0.09, t: 0.022, belly: [0.08, 0.75], flat: 0.65,
+  },
+  {
+    id: 'interossei',
+    name: 'Межкостные мышцы',
+    short: 'Межкостные',
+    latin: 'mm. interossei dorsales et palmares',
+    role: 'Сгибают пальцы у основания, сводят и разводят их. Держат пальцы крюком и не дают сопернику раздвинуть их, когда он вытягивает кисть.',
+    train: 'Сжатие и разведение пальцев с резинкой, хват пальцами без большого — «крюк».',
+    note: 'На модели — первая тыльная, между большим и указательным: самая крупная и самая заметная в захвате.',
+    pts: [['M', [0.02, 0.3, -0.3]], ['M', [0.04, 0.6, -0.32]], ['M', [0.02, 0.88, -0.3]], ['D0.0', [0, 0.06, 0]]],
+    r: 0.075, t: 0.02, belly: [0.08, 0.78], flat: 0.7,
+  },
+  {
+    id: 'lumbricals',
+    name: 'Червеобразные мышцы',
+    short: 'Червеобразные',
+    latin: 'mm. lumbricales',
+    role: 'Идут от сухожилий глубокого сгибателя, сгибают пальцы у основания и выпрямляют кончики. Работают в хвате на пальцах, когда пальцы лежат на кисти соперника плоско.',
+    train: 'Хват прямыми пальцами «лопаткой», удержание блина за край.',
+    note: 'На модели — одна, к среднему пальцу.',
+    pts: [['M', [-0.15, 0.55, -0.04]], ['M', [-0.14, 0.85, -0.08]], ['D1.0', [-0.02, 0.1, -0.05]]],
+    r: 0.05, t: 0.015, belly: [0.1, 0.8], flat: 0.6,
+  },
 ];
+
+/**
+ * The hand's own muscles work whenever the fingers hold something. Where an
+ * exercise does not set them, they follow the finger flexors' weight.
+ */
+export const HAND_FROM_FLEXORS = {
+  fpl: ['fds', 0.75],
+  thenar: ['fds', 0.6],
+  adductorPollicis: ['fdp', 0.6],
+  hypothenar: ['fdp', 0.5],
+  interossei: ['fdp', 0.6],
+  lumbricals: ['fdp', 0.5],
+};

@@ -21,6 +21,8 @@
  * every variant against the rig by virtual work.
  */
 
+import { HAND_FROM_FLEXORS } from './anatomy.js';
+
 const DEFAULT_POSE = { pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, grip: 0.95 };
 const DEG = Math.PI / 180;
 
@@ -298,7 +300,14 @@ export const EXERCISES = [
   },
 ];
 
-// An exercise with a single cable gets it as its only resistance variant.
+// An exercise with a single cable gets it as its only resistance variant, and
+// every set of weights gets the hand's own muscles, following the finger flexors.
+const withHand = (weights) => {
+  if (!weights) return;
+  for (const [id, [from, share]] of Object.entries(HAND_FROM_FLEXORS)) weights[id] ??= (weights[from] ?? 0) * share;
+};
 for (const ex of EXERCISES) {
   ex.variants ??= [{ id: 'cable', label: 'Блок', resist: { kind: 'cable', ...ex.cable } }];
+  withHand(ex.weights);
+  for (const v of ex.variants) withHand(v.weights);
 }

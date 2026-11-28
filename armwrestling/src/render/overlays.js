@@ -1,7 +1,8 @@
 /**
  * What the eye can't see on a real arm: the athlete's force (mint), the
  * resistance — a cable (grey) or the opponent's pull (amber) — and live
- * joint-angle readouts.
+ * joint-angle readouts. In a match, glowing spots show where the grip holds
+ * and how hard: palm on palm, each one's fingers, the thumb lock.
  *
  * Arrows ignore depth so they stay readable through muscle and skin.
  */
@@ -11,6 +12,16 @@ import { HANDLE, PRON_AXIS, RADIAL_HEAD } from './rig.js';
 import { placeBetween, v3 } from './shapes.js';
 
 const FORCE = 0x3cf2c0;
+// Where a grip holds. `fixed` colours a zone that has no limit of its own (the palms just press).
+const ZONES = [
+  { id: 'palm', fixed: 0x8fd8ff },
+  { id: 'me' },
+  { id: 'opp' },
+  { id: 'thumbs' },
+];
+const COLD = new THREE.Color(0x2a6aa0);
+const WARM = new THREE.Color(0xf29a2e);
+const HOT = new THREE.Color(0xff3347);
 const RESIST = 0xb8c4d2;
 const OPPONENT = 0xffa04d;
 
@@ -82,6 +93,16 @@ export class Overlays {
     this.group.add(this.mine);
     this.mine.visible = false;
     this.match = null;
+    this.zones = ZONES.map((z) => {
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 20, 14),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending }),
+      );
+      mesh.renderOrder = 9;
+      mesh.visible = false;
+      this.group.add(mesh);
+      return { ...z, mesh, load: 0, share: 0 };
+    });
     this._a = new THREE.Vector3();
     this._b = new THREE.Vector3();
     this._d = new THREE.Vector3();
@@ -161,7 +182,39 @@ export class Overlays {
     this.opponent.visible = on ? this.visible : this.visible && this.resistDef?.kind !== 'cable';
     for (const { arrow } of this.active) arrow.visible = !on && this.visible;
     this.mine.visible = on && this.visible;
-    if (!on) hide(this.labels.oppElbow);
+    if (!on) {
+      hide(this.labels.oppElbow);
+      this.setZones(null);
+    }
+  }
+
+  /**
+   * The grip's pressure spots: { id: { at (world), load (N), share (0..1 of
+   * what that spot can hold, or null) } }, or null to hide them. Size grows
+   * with the load, colour with the share — blue easy, orange working, red at
+   * the limit.
+   */
+  setZones(zones) {
+    const max = zones ? Math.max(1, ...Object.values(zones).map((z) => z.load)) : 1;
+    for (const z of this.zones) {
+      const data = zones?.[z.id];
+      z.mesh.visible = Boolean(data && data.load > 0.5) && this.visible;
+      if (!data) {
+        z.load = 0;
+        continue;
+      }
+      z.mesh.position.copy(data.at);
+      z.mesh.scale.setScalar(0.05 + 0.13 * Math.sqrt(data.load / max));
+      const color = z.mesh.material.color;
+      if (z.fixed || data.share === null) color.setHex(z.fixed ?? 0x8fd8ff);
+      else {
+        const x = Math.min(1, data.share);
+        color.copy(COLD).lerp(WARM, Math.min(1, x / 0.6));
+        if (x > 0.6) color.lerp(HOT, (x - 0.6) / 0.4);
+      }
+      z.mesh.material.opacity = 0.75;
+      z.load = data.load;
+    }
   }
 
   setVisible(visible) {
@@ -169,6 +222,7 @@ export class Overlays {
     if (this.match) {
       this.mine.visible = visible;
       this.opponent.visible = visible;
+      for (const z of this.zones) z.mesh.visible = visible && z.load > 0.5;
       return;
     }
     const cable = this.resistDef?.kind === 'cable';

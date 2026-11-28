@@ -27,14 +27,24 @@ UI text is in Russian, and so is the conversation with the user.
   hand's angular velocity comes from spoke velocities, which is safe under the mirror.
 - `data/match.js`. The opponent is the same rig turned 180° about the vertical,
   not mirrored.
-  - The grip is a lock: grip points meet, palms face, and all 10 joints of both
-    arms are solved by Levenberg–Marquardt.
+  - The grip is a lock: the hands meet web to web (thumb crotch on thumb
+    crotch), palms face, and all 10 joints of both arms are solved by
+    Levenberg–Marquardt within anatomical limits. The force goes through the
+    centre of pressure between the palms (`bear`), not through the webs.
   - Grip settings: depth, height (cm), the lock's rotation (mean forearm rotation;
     `null` = halfway between the techniques) and straps.
   - The contested wrench is `W = (E_opp − E_me)/2`. Each athlete's links are
     joint torques plus the finger link (separation, slide-out and peel, against
     a dynamometer grip × a hold factor by contact depth).
   - `sweep()` drives the slider curves; `breakdown()` makes the break keyframes.
+  - `zones` splits the grip load: palm, each one's fingers (or the strap), and
+    the thumb lock. The thumb lock loads its muscles but is not a limiting link.
+- `render/grasp.js` closes the fingers of both hands on each other (grasp
+  closure on capsules and spheres) and fits both thumbs together. It is
+  expensive (~10–40 ms): main.js runs it on settled grips, catches it up during
+  slider drags, and precomputes it per break keyframe.
+- Muscle points can sit on phalanges: frame `'Dd.p'` (digit d, phalanx p; 4 is
+  the thumb, whose phalanx 0 is its metacarpal).
 - `strength.js` holds the action maxima. Grip is an action in kg, not N·m.
 
 ## Rules learned the hard way
@@ -47,13 +57,19 @@ UI text is in Russian, and so is the conversation with the user.
 
 ## What the model says, and what is open
 
-- Hook beats top by about 45% at equal maxima, because the top's radial deviation
-  limits it. Against a toproller profile, top wins by about 9%.
-- Height is worth about 20% per cm.
-- The grip slips only with strong arms, on a shallow grip, for the lower hand.
-- Open, needs video: turning the lock into deep supination hurts the hook. This
-  is unconfirmed. The finger hold shares (100/50/30%) and the contact width are
-  estimates.
+- Hook beats top by about 12% at equal maxima, because the top's radial deviation
+  limits it. Against a toproller profile, top wins by about 30%. These numbers
+  moved a lot as the grip geometry improved (+6% → +45% → +12%), so be careful
+  with any change to `PROFILE`, `WEB` or `BEAR` in match.js.
+- Height is worth 15–30% per cm.
+- Hook against hook is held by the palms; top against top by fingers and thumbs;
+  the top roll loads the hooker's fingers about three times as hard.
+- The grip slips only with strong arms on a shallow grip: for the lower hand, and
+  for the hooker against a top roll.
+- Open, needs video: turning the lock into deep supination hurts the hook. At
+  typical maxima, a deep grip helps the top rather than the hook, the reverse of
+  what practitioners say. The finger hold shares (100/50/30%), the pinch (a
+  quarter of the grip) and the contact width are estimates.
 
 ## Next, as agreed with the user
 

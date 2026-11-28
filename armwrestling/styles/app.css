@@ -1208,3 +1208,10 @@ button {
 .grip__best {
   color: var(--text);
 }
+
+.match__zones {
+  margin: 6px 0 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}

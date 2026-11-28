@@ -279,11 +279,12 @@ function solveMatch(sweeps = false) {
   // catch up a few times a second (the frame loop); a settled grip closes now.
   showLock(result.poses.meRad, result.poses.oppRad, result, { grasp: sweeps });
   m.graspDue = !sweeps;
-  state.acts = activationsFromDemands(result.me, result.poses.me, LEVERAGE);
-  m.oppActs = activationsFromDemands(result.opp, result.poses.opp, LEVERAGE);
+  state.acts = activationsFromDemands(result.me, result.poses.me, LEVERAGE, { thumb: result.zones.thumbShare.me });
+  m.oppActs = activationsFromDemands(result.opp, result.poses.opp, LEVERAGE, { thumb: result.zones.thumbShare.opp });
   muscles.update(state.acts);
   oppMuscles.update(m.oppActs);
   overlays.setMatch({ contact: result.contact.clone(), fMe: result.efforts.me.F, fOpp: result.efforts.opp.F, oppRig });
+  showZones();
   matchPanel.render(result);
   if (sweeps) scheduleSweeps();
 }
@@ -310,6 +311,33 @@ function showLock(poseMe, poseOpp, result, { grasp = true, digits = null } = {})
   return null;
 }
 
+// Where the grip holds, drawn where it is on the hands as they are posed now.
+const _tip = new THREE.Vector3();
+function fingerPads(r) {
+  const c = new THREE.Vector3();
+  let n = 0;
+  for (const d of r.digits) {
+    if (d === r.thumb) continue;
+    for (const k of [1, 2]) {
+      c.add(_tip.set(0, d.lens[k] * 0.5, 0).applyMatrix4(d.joints[k].matrixWorld));
+      n++;
+    }
+  }
+  return c.divideScalar(n);
+}
+const thumbPad = (r) => new THREE.Vector3(0, r.thumb.lens[2] * 0.7, 0).applyMatrix4(r.thumb.joints[2].matrixWorld);
+function showZones() {
+  const r = state.match.result;
+  const z = r.zones;
+  const share = (list) => list.find((d) => d.joint === 'grip')?.share ?? null;
+  overlays.setZones({
+    palm: { at: overlays.match.contact, load: z.palm, share: null },
+    me: { at: fingerPads(rig), load: z.me, share: share(r.me) },
+    opp: { at: fingerPads(oppRig), load: z.opp, share: share(r.opp) },
+    thumbs: { at: thumbPad(rig).add(thumbPad(oppRig)).multiplyScalar(0.5), load: z.thumbs, share: Math.max(z.thumbShare.me, z.thumbShare.opp) },
+  });
+}
+
 let lastGrasp = 0;
 /** Fingers that fell behind a slider catch up, at most a few times a second. */
 function catchUpGrasp(now) {
@@ -318,6 +346,7 @@ function catchUpGrasp(now) {
   lastGrasp = now;
   m.graspDue = false;
   showLock(m.result.poses.meRad, m.result.poses.oppRad, m.result);
+  showZones();
 }
 
 // The grip curves: one parameter per task, so a slider never waits on them.
@@ -380,6 +409,7 @@ function stepBreak(dt) {
   else {
     showLock(m.result.poses.meRad, m.result.poses.oppRad, m.result, { digits: a.digits[0] });
     overlays.match.contact.copy(m.result.contact);
+    showZones();
     stopBreak();
     return;
   }
@@ -393,6 +423,7 @@ function stepBreak(dt) {
     digits: { me: blend(da.me, db.me), opp: blend(da.opp, db.opp) },
   });
   overlays.match.contact.copy(rig.hand.localToWorld(_grip.copy(m.result.bear.me)));
+  showZones();
 }
 
 function selectExercise(id) {

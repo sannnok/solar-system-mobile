@@ -139,6 +139,7 @@ const PATCH = [
   [1.15, 0.03],
 ];
 const DEPTH_Y = [1.0, 0.6]; // depth 0 → 1
+const PINCH = 0.25; // key pinch as a share of the dynamometer grip
 const STRAP_Y = 0.42;
 const Y_RANGE = [0.25, 1.15];
 
@@ -372,13 +373,15 @@ export class MatchSolver {
       const max = hold * (capKg ?? GRIP_ACTION.typical) * G;
       return { load, max, hold, slide };
     };
-    return {
-      separation,
-      peel,
-      patch,
-      me: side(uMe, W.F, at.me.y, caps.me.grip),
-      opp: side(uOpp, W.F.clone().negate(), at.opp.y, caps.opp.grip),
-    };
+    const me = side(uMe, W.F, at.me.y, caps.me.grip);
+    const opp = side(uOpp, W.F.clone().negate(), at.opp.y, caps.opp.grip);
+    // The rest of the grip, per newton: the palms take what presses them
+    // together; the thumbs and their webs take the slide into the crotch of the
+    // thumb and the turn of one palm on the other.
+    const flat = W.F.clone().addScaledVector(n, -W.F.dot(n)).length();
+    const palm = Math.max(0, -W.F.dot(n));
+    const thumbs = Math.max(0, flat - me.slide - opp.slide) + Math.abs(W.M.dot(n)) / patch;
+    return { separation, peel, patch, me, opp, palm, thumbs };
   }
 
   /**
@@ -453,6 +456,24 @@ export class MatchSolver {
     const s = Math.min(sMe, sOpp);
     const margin = sMe / sOpp - 1;
 
+    // Where the grip holds at that force, in newtons: palm on palm, each one's
+    // fingers on the back of the other's hand (or the strap), the thumb lock.
+    // The thumbs share theirs; each holds it with a pinch of about a quarter of
+    // his grip — the lock loads their muscles but does not decide the match,
+    // since a push into the crotch of the thumb goes into bone.
+    const pinch = (caps) => PINCH * (caps.grip ?? GRIP_ACTION.typical) * G;
+    const zones = {
+      palm: fingers.palm * s,
+      me: g.straps ? 0 : fingers.me.load * s,
+      opp: g.straps ? 0 : fingers.opp.load * s,
+      strap: g.straps ? (fingers.me.load + fingers.opp.load) * s : 0,
+      thumbs: fingers.thumbs * s,
+      thumbShare: {
+        me: (0.5 * fingers.thumbs * s) / pinch(capsMe),
+        opp: (0.5 * fingers.thumbs * s) / pinch(capsOpp),
+      },
+    };
+
     return {
       grip: g,
       at,
@@ -468,6 +489,7 @@ export class MatchSolver {
       efforts: { me: eMe, opp: eOpp },
       wrench: W,
       fingers,
+      zones,
       newtons: s,
       kg: s / G,
       sMe,
@@ -589,11 +611,14 @@ function solveLinear(A, b) {
 
 /**
  * Muscle effort from link demands: each muscle works as hard as the hardest
- * action it carries needs, scaled by its leverage at the pose. The finger
- * flexors always squeeze a little — a grip is never slack.
+ * action it carries needs, scaled by its leverage at the pose. `thumb` is the
+ * thumb lock's share of the athlete's pinch. The finger flexors and the hand's
+ * own muscles always squeeze a little — a grip is never slack.
  */
-export function activationsFromDemands(demands, pose, leverage = {}) {
+export function activationsFromDemands(demands, pose, leverage = {}, { thumb = 0 } = {}) {
   const out = {};
+  // The thumb lock: the adductor holds it, the short muscles and the long flexor press it.
+  for (const [id, role] of Object.entries({ adductorPollicis: 1, fpl: 0.9, thenar: 0.8 })) out[id] = Math.min(1, thumb) * role;
   for (const d of demands) {
     for (const [id, role] of Object.entries(ACTION_MUSCLES[d.action.id])) {
       const gain = leverage[id] ? leverage[id](pose) : 1;
@@ -601,6 +626,7 @@ export function activationsFromDemands(demands, pose, leverage = {}) {
     }
   }
   for (const id of ['fds', 'fdp']) out[id] = Math.max(out[id] ?? 0, 0.3);
+  for (const id of ['interossei', 'lumbricals', 'hypothenar', 'adductorPollicis', 'thenar', 'fpl']) out[id] = Math.max(out[id] ?? 0, 0.25);
   for (const [id, v] of Object.entries(out)) out[id] = Math.min(1, 0.05 + v);
   return out;
 }

@@ -51,5 +51,5 @@ export const ACTION_MUSCLES = {
   wristExt: { ecrl: 1, ecrb: 1, ecu: 1, ed: 0.6 },
   radialDev: { ecrl: 1, apl: 1, ecrb: 0.8, fcr: 0.8 },
   ulnarDev: { fcu: 1, ecu: 1 },
-  grip: { fdp: 1, fds: 1, fcu: 0.25, fcr: 0.25 },
+  grip: { fdp: 1, fds: 1, interossei: 0.85, lumbricals: 0.7, hypothenar: 0.7, adductorPollicis: 0.8, thenar: 0.7, fpl: 0.75, fcu: 0.25, fcr: 0.25 },
 };

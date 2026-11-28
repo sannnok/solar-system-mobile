@@ -23,6 +23,9 @@
  *            so in pronation the radius really does cross over the ulna.
  *   hand     wrist centre, same axes as the forearm at rest. Flexion turns
  *            about +Z, radial deviation about −X.
+ *   digits   'Dd.p': phalanx p of digit d (0 index … 3 little finger, 4 the
+ *            thumb, whose phalanx 0 is its metacarpal), +Y along the bone from
+ *            its base. Hand muscles insert here, so they follow the grip.
  */
 
 import * as THREE from 'three';
@@ -179,6 +182,7 @@ export class Rig {
    * built from these points live in the scene, outside the mirror.
    */
   pointToWorld(frame, local, target) {
+    if (frame[0] === 'D') return target.copy(local).applyMatrix4(this.#phalanx(frame).matrixWorld);
     switch (frame) {
       case 'H':
         return target.copy(local).applyMatrix4(this.upper.matrixWorld);
@@ -203,6 +207,7 @@ export class Rig {
     target.set(local.x, 0, frame === 'M' ? local.z * 0.5 : local.z);
     if (target.lengthSq() < 1e-6) target.set(0, 0, 1);
     target.normalize();
+    if (frame[0] === 'D') return target.transformDirection(this.#phalanx(frame).matrixWorld);
     switch (frame) {
       case 'H':
         return target.transformDirection(this.upper.matrixWorld);
@@ -221,6 +226,7 @@ export class Rig {
   /** A direction given in one of the rig's frames (rig space for 'T'), in world space. */
   directionToWorld(frame, local, dir, target) {
     target.copy(dir);
+    if (frame[0] === 'D') return target.transformDirection(this.#phalanx(frame).matrixWorld);
     switch (frame) {
       case 'H':
         return target.transformDirection(this.upper.matrixWorld);
@@ -279,6 +285,12 @@ export class Rig {
     const m = this.materials.humerus;
     if (m.uniforms.uStrength) m.uniforms.uStrength.value = 1.2 + amount * 2.4;
     if (m.uniforms.uGlow) m.uniforms.uGlow.value = amount;
+  }
+
+  /** The joint group of a 'Dd.p' frame. */
+  #phalanx(frame) {
+    const [d, p] = frame.slice(1).split('.').map(Number);
+    return this.digits[d].joints[p];
   }
 
   // ── construction ──────────────────────────────────────────────────────────

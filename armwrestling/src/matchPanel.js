@@ -50,6 +50,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
     links: $('m-links'),
     me: $('m-links-me'),
     opp: $('m-links-opp'),
+    zones: $('m-zones'),
   };
   picker($('m-me'), techniques, initial.me, (id) => on.change({ me: id }));
   picker($('m-opp'), techniques, initial.opp, (id) => on.change({ opp: id }));
@@ -172,6 +173,14 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       el.verdict.dataset.winner = winner;
       list(el.me, result.me, winner !== 'me');
       list(el.opp, result.opp, winner !== 'opp');
+      // Where the grip holds at that force (data/match.js, zones).
+      const z = result.zones;
+      const kgOf = (n) => `${Math.round(n / 9.81)} кг`;
+      const parts = [`ладонь ${kgOf(z.palm)}`];
+      if (result.grip.straps) parts.push(`ремень ${kgOf(z.strap)}`);
+      else parts.push(`твои пальцы ${kgOf(z.me)}`, `его пальцы ${kgOf(z.opp)}`);
+      parts.push(`большие пальцы ${kgOf(z.thumbs)}`);
+      el.zones.textContent = `Где держится хват: ${parts.join(' · ')}.`;
     },
 
     /**

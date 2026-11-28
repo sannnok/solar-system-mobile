@@ -195,6 +195,27 @@ solver.me.rig.update(slip.frames.at(-1).me);
 const out = solver.me.rig.hand.localToWorld(shallow.at.me.clone()).distanceTo(shallow.dock);
 expect(slip.link.joint === 'grip' && out > 0.5, 'Срыв хвата: кисть победителя выходит из захвата', `на ${(out * 10).toFixed(0)} см`);
 
+// Where the grip holds (palm, each one's fingers, thumb lock), at the force the match breaks.
+const zonesHook = match('hook', 'hook').zones;
+const zonesTop = match('top', 'top').zones;
+const zonesMixed = match('hook', 'top').zones;
+const kgf = (n) => `${Math.round(n / 9.81)} кг`;
+expect(
+  zonesHook.palm > zonesHook.me && zonesHook.palm > zonesHook.opp,
+  'Крюк против крюка: каждый тянет к себе, ладони прижаты — держит ладонь',
+  `ладонь ${kgf(zonesHook.palm)}, пальцы по ${kgf(zonesHook.me)}`,
+);
+expect(
+  zonesTop.palm < 1 && zonesTop.me > 0 && zonesTop.opp > 0,
+  'Верх против верха: ладони растаскивает — держат пальцы и большие пальцы',
+  `ладонь ${kgf(zonesTop.palm)}, пальцы по ${kgf(zonesTop.me)}, большие ${kgf(zonesTop.thumbs)}`,
+);
+expect(
+  zonesMixed.me > zonesMixed.opp,
+  'Крюк против верха: верх раскрывает кисть крюку — его пальцы нагружены сильнее',
+  `пальцы крюка ${kgf(zonesMixed.me)}, верха ${kgf(zonesMixed.opp)}`,
+);
+
 // ── the clasp: fingers wrap the other hand, thumbs lock (armwrestling/src/render/grasp.js) ──
 const { graspEachOther, interpenetration } = await import('../armwrestling/src/render/grasp.js');
 const { PAD_DISTANCE } = await import('../armwrestling/src/data/match.js');
