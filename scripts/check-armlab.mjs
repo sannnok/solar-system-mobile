@@ -149,11 +149,17 @@ for (const a of TECHNIQUES) {
     );
   }
 }
-const hh = share(match('hook', 'hook').me, 'pron');
-const ht = share(match('hook', 'top').me, 'pron');
-// Two hooks twist the same way, so their supination mostly cancels; what is left comes from
-// the forearms leaning towards each other, so the two rotation axes are not quite parallel.
-expect(hh < 0.15 && ht > 2 * hh, 'Крюк против крюка за вращение почти не борются, крюк против верха — борются', `ротация предплечья ${pct(hh)} против ${pct(ht)}`);
+// Two hooks twist the same way, so the twist they contest mostly cancels; a hook and a top
+// roll twist against each other. (The forearm still carries some rotation in hook against
+// hook: the pull itself, acting off the forearm's axis, turns it.)
+const hookHook = match('hook', 'hook');
+const hookTop = match('hook', 'top');
+const twist = (r) => r.wrench.M.length() * 1000; // mN·m per newton
+expect(
+  twist(hookHook) < 0.5 * twist(hookTop),
+  'Два крюка крутят замок в одну сторону: оспариваемое кручение гасится, крюк и верх — крутят друг против друга',
+  `${twist(hookHook).toFixed(0)} против ${twist(hookTop).toFixed(0)} мН·м на ньютон; ротация предплечья ${pct(share(hookHook.me, 'pron'))} против ${pct(share(hookTop.me, 'pron'))}`,
+);
 const high = match('top', 'top', { height: 1.5 }).margin;
 const low = match('top', 'top', { height: -1.5 }).margin;
 expect(high > 0.1 && low < -0.1, 'Чья кисть выше, тот в выигрыше', `выше ты ${pct(high)}, выше соперник ${pct(low)}`);
@@ -186,8 +192,66 @@ for (const a of TECHNIQUES) {
 expect(worstGap < 0.1, 'Срыв: руки остаются в замке, пока ломается сустав', `зазор до ${(worstGap * 10).toFixed(1)} см`);
 const slip = solver.breakdown(shallow);
 solver.me.rig.update(slip.frames.at(-1).me);
-const out = solver.me.rig.hand.localToWorld(shallow.at.me.clone()).distanceTo(shallow.contact);
+const out = solver.me.rig.hand.localToWorld(shallow.at.me.clone()).distanceTo(shallow.dock);
 expect(slip.link.joint === 'grip' && out > 0.5, 'Срыв хвата: кисть победителя выходит из захвата', `на ${(out * 10).toFixed(0)} см`);
+
+// ── the clasp: fingers wrap the other hand, thumbs lock (armwrestling/src/render/grasp.js) ──
+const { graspEachOther, interpenetration } = await import('../armwrestling/src/render/grasp.js');
+const { PAD_DISTANCE } = await import('../armwrestling/src/data/match.js');
+// Two full rigs placed the way main.js places them: mirrored, the opponent turned 180°.
+const placed = (opponent) => {
+  const outer = new THREE.Group();
+  const mirror = new THREE.Group();
+  mirror.scale.x = -1;
+  outer.add(mirror);
+  const r = new Rig();
+  mirror.add(r.root);
+  if (opponent) {
+    outer.rotation.y = Math.PI;
+    outer.position.set(0, 0, PAD_DISTANCE);
+  }
+  return { outer, rig: r };
+};
+const handMe = placed(false);
+const handOpp = placed(true);
+// The pad of one thumb against the knuckle of the other, both ways round: from the
+// pad to the other thumb's bone, less the two thumbs' half-thicknesses.
+const thumbPad = (r) => new THREE.Vector3(0, r.thumb.lens[2] * 0.7, 0).applyMatrix4(r.thumb.joints[2].matrixWorld);
+const thumbBone = (r) => [0, 1].map((i) => [
+  new THREE.Vector3().setFromMatrixPosition(r.thumb.joints[i].matrixWorld),
+  new THREE.Vector3(0, r.thumb.lens[i], 0).applyMatrix4(r.thumb.joints[i].matrixWorld),
+]);
+const toBone = (p, r) => Math.min(...thumbBone(r).map(([a, b]) => new THREE.Line3(a, b).closestPointToPoint(p, true, new THREE.Vector3()).distanceTo(p)));
+const thumbLock = (a, b) =>
+  Math.max(toBone(thumbPad(a), b) - a.thumb.radii[2] - b.thumb.radii[1], toBone(thumbPad(b), a) - b.thumb.radii[2] - a.thumb.radii[1]);
+let deepest = 0;
+let worstThumbs = 0;
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    for (const [depth, height] of [[0, 0], [0.5, 0], [1, 0], [0.1, 2], [1, -2]]) {
+      const r = match(a.id, b.id, { depth, height });
+      handMe.outer.updateMatrixWorld(true);
+      handOpp.outer.position.copy(r.offset);
+      handOpp.outer.updateMatrixWorld(true);
+      handMe.rig.update(r.poses.meRad);
+      handOpp.rig.update(r.poses.oppRad);
+      graspEachOther(handMe.rig, handOpp.rig);
+      deepest = Math.max(deepest, interpenetration(handMe.rig, handOpp.rig).worst);
+      worstThumbs = Math.max(worstThumbs, thumbLock(handMe.rig, handOpp.rig));
+    }
+  }
+}
+console.log('\nЗахват кистей');
+expect(
+  deepest < 0.05,
+  'Пальцы обхватывают кисть соперника и не проходят сквозь неё',
+  `самое глубокое перекрытие ${(deepest * 10).toFixed(1)} см (мягкие ткани ~1 см)`,
+);
+expect(
+  worstThumbs < 0.1,
+  'Большие пальцы в замке: подушечка каждого лежит на большом пальце другого',
+  `зазор до ${(Math.max(0, worstThumbs) * 10).toFixed(1)} см`,
+);
 
 console.log(failures ? `\n${failures} нарушений` : '\nВсе сопротивления мешают движению, все векторы усилия ведут его.');
 console.log(warnings ? `${warnings} предупреждений: удерживающие мышцы недогружены.` : 'Удерживающие мышцы нагружены везде, где их нагружает сопротивление.');

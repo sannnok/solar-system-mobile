@@ -78,7 +78,12 @@ const FINGERS = [
 ];
 /** Joint flexion (radians) at a full grip — wraps the fingers round the handle. */
 const CURL = [1.2, 1.7, 1.0];
+const FINGER_BONE = [0.042, 0.036, 0.03];
+export const FINGER_SKIN = [0.088, 0.08, 0.072];
+/** The thumb at rest round the handle: carpometacarpal, metacarpophalangeal, interphalangeal joints and the tip. */
 const THUMB = [v3(-0.08, 0.2, -0.26), v3(-0.3, 0.48, -0.42), v3(-0.52, 0.72, -0.38), v3(-0.62, 0.92, -0.22)];
+const THUMB_BONE = [0.05, 0.045, 0.036];
+export const THUMB_SKIN = [0.12, 0.095, 0.085];
 
 const _q = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
@@ -88,9 +93,10 @@ export class Rig {
   /**
    * `ghost` builds the red error overlay (arm only). `probe` builds frames and
    * nothing else — a cheap rig for mechanics calculations that can be posed
-   * many times a frame without touching any geometry.
+   * many times a frame without touching any geometry. `tone` recolours the
+   * bones and skin — the opponent is warm, so two locked hands read apart.
    */
-  constructor({ ghost = false, probe = false } = {}) {
+  constructor({ ghost = false, probe = false, tone = null } = {}) {
     this.ghost = ghost;
     this.probe = probe;
     this.root = new THREE.Group();
@@ -110,6 +116,8 @@ export class Rig {
     this.layers = { bones: [], skin: [], gear: [] };
     this.pron = 0;
     this.fingers = [];
+    /** Fingers and thumb as chains of hinges, for grips that wrap round something (render/grasp.js). */
+    this.digits = [];
 
     if (probe) {
       this.update({ pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, grip: 0.95 });
@@ -125,11 +133,11 @@ export class Rig {
         gear: createRimMaterial({ color: red, base: 0.12, strength: 0.9 }),
       };
     } else {
-      const bone = createBoneMaterial();
+      const bone = createBoneMaterial({ color: tone?.bone });
       this.materials = {
         bone,
         humerus: bone,
-        skin: createRimMaterial({ color: 0x6fd0ff, base: 0.01, strength: 0.42 }),
+        skin: createRimMaterial({ color: tone?.skin ?? 0x6fd0ff, base: 0.01, strength: 0.42 }),
         gear: new THREE.MeshStandardMaterial({ color: 0x3a4553, metalness: 0.85, roughness: 0.3 }),
       };
     }
@@ -156,6 +164,7 @@ export class Rig {
     for (const joints of this.fingers) {
       joints.forEach((joint, i) => (joint.rotation.z = CURL[i] * p.grip));
     }
+    if (this.thumb) this.setDigit(this.thumb, [0, 0, 0], false);
 
     this.root.updateMatrixWorld(true);
     if (p.pron !== this.pron) {
@@ -239,6 +248,20 @@ export class Rig {
       .sub(RADIAL_HEAD)
       .applyAxisAngle(PRON_AXIS, this.pron * twistShare(local.y))
       .add(RADIAL_HEAD);
+  }
+
+  /**
+   * Bend one digit: an angle per hinge, radians, + towards the palm. With
+   * `refresh` the digit's world matrices are brought up to date at once.
+   */
+  setDigit(digit, angles, refresh = true) {
+    digit.joints.forEach((joint, i) => {
+      if (digit.axes) joint.quaternion.copy(digit.rests[i]).multiply(_q.setFromAxisAngle(digit.axes[i], angles[i]));
+      else joint.rotation.z = angles[i];
+    });
+    // The thumb's base also swings sideways (abduction), a fourth angle.
+    if (digit.abduct && angles[3]) digit.joints[0].quaternion.multiply(_q.setFromAxisAngle(digit.abduct, angles[3]));
+    if (refresh) digit.joints[0].updateMatrixWorld(true);
   }
 
   elbowAngle() {
@@ -348,18 +371,46 @@ export class Rig {
         joint.position.copy(offset);
         parent.add(joint);
         joints.push(joint);
-        bone(joint, capsuleBetween(v3(0, 0.03, 0), v3(0, len - 0.03, 0), [0.042, 0.036, 0.03][i], m, 8));
-        skin(joint, capsuleBetween(v3(0, 0, 0), v3(0, len, 0), [0.088, 0.08, 0.072][i], s, 10));
+        bone(joint, capsuleBetween(v3(0, 0.03, 0), v3(0, len - 0.03, 0), FINGER_BONE[i], m, 8));
+        skin(joint, capsuleBetween(v3(0, 0, 0), v3(0, len, 0), FINGER_SKIN[i], s, 10));
         parent = joint;
         offset = v3(0, len, 0);
       });
+      this.digits.push({ joints, lens: finger.lens, radii: FINGER_SKIN, rest: CURL });
       return joints;
     });
 
-    for (let i = 0; i < THUMB.length - 1; i++) {
-      bone(this.hand, capsuleBetween(THUMB[i], THUMB[i + 1], [0.05, 0.045, 0.036][i], m, 8));
-      skin(this.hand, capsuleBetween(THUMB[i], THUMB[i + 1], [0.12, 0.095, 0.085][i], s, 10));
-    }
+    // The thumb is a chain too, so a grip can close it over the other thumb. Each
+    // hinge turns about the normal of the plane the resting thumb curls in.
+    const dirs = [0, 1, 2].map((i) => THUMB[i + 1].clone().sub(THUMB[i]));
+    const lens = dirs.map((d) => d.length());
+    const normal = new THREE.Vector3().crossVectors(dirs[0], dirs[1]).normalize();
+    const joints = [];
+    const rests = [];
+    const axes = [];
+    let parent = this.hand;
+    let above = new THREE.Quaternion(); // rest rotation of the parent, hand-relative
+    let offset = THUMB[0].clone();
+    dirs.forEach((d, i) => {
+      const joint = new THREE.Group();
+      joint.position.copy(offset);
+      const rest = new THREE.Quaternion().setFromUnitVectors(AY, d.clone().normalize().applyQuaternion(above.clone().invert()));
+      const total = above.clone().multiply(rest);
+      joint.quaternion.copy(rest);
+      parent.add(joint);
+      bone(joint, capsuleBetween(v3(0, 0, 0), v3(0, lens[i], 0), THUMB_BONE[i], m, 8));
+      skin(joint, capsuleBetween(v3(0, 0, 0), v3(0, lens[i], 0), THUMB_SKIN[i], s, 10));
+      joints.push(joint);
+      rests.push(rest);
+      axes.push(normal.clone().applyQuaternion(total.clone().invert()));
+      parent = joint;
+      above = total;
+      offset = v3(0, lens[i], 0);
+    });
+    // Abduction swings the first metacarpal out of the plane it curls in.
+    const abduct = new THREE.Vector3().crossVectors(axes[0], AY).normalize();
+    this.thumb = { joints, lens, radii: THUMB_SKIN, rests, axes, abduct, rest: [0, 0, 0] };
+    this.digits.push(this.thumb);
   }
 
   #buildHandle() {

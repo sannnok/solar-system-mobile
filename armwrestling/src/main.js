@@ -31,6 +31,7 @@ import { MuscleSystem } from './render/muscles.js';
 import { Overlays } from './render/overlays.js';
 import { Rig } from './render/rig.js';
 import { createStage } from './render/stage.js';
+import { graspEachOther } from './render/grasp.js';
 import { telegram } from './telegram.js';
 import { createUI } from './ui.js';
 import { createWeakPanel } from './weak.js';
@@ -79,7 +80,7 @@ const oppMirror = new THREE.Group();
 oppMirror.scale.x = -1;
 oppOuter.add(oppMirror);
 scene.add(oppOuter);
-const oppRig = new Rig();
+const oppRig = new Rig({ tone: { bone: 0xe9c29a, skin: 0xffa860 } });
 oppMirror.add(oppRig.root);
 const oppPad = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.14, 1.4), new THREE.MeshStandardMaterial({ color: 0x1b2532, roughness: 0.9 }));
 oppPad.position.set(0.05, 0.07, 0);
@@ -274,7 +275,10 @@ function solveMatch(sweeps = false) {
   stopBreak();
   const result = solver.solve(matchSettings());
   m.result = result;
-  showLock(result.poses.meRad, result.poses.oppRad, result);
+  // While a slider is being dragged the arms follow at once and the fingers
+  // catch up a few times a second (the frame loop); a settled grip closes now.
+  showLock(result.poses.meRad, result.poses.oppRad, result, { grasp: sweeps });
+  m.graspDue = !sweeps;
   state.acts = activationsFromDemands(result.me, result.poses.me, LEVERAGE);
   m.oppActs = activationsFromDemands(result.opp, result.poses.opp, LEVERAGE);
   muscles.update(state.acts);
@@ -284,11 +288,36 @@ function solveMatch(sweeps = false) {
   if (sweeps) scheduleSweeps();
 }
 
-function showLock(poseMe, poseOpp, result) {
+const FULL_GRIP = TECHNIQUES[0].pose.grip;
+const _digits = (r, angles) => r.digits.forEach((d, i) => r.setDigit(d, angles[i]));
+
+/**
+ * Pose both arms. `grasp` closes the fingers round the other hand and locks
+ * the thumbs (render/grasp.js); `digits` puts them where a precomputed grasp
+ * had them; with neither they keep the handle grip until the next grasp.
+ */
+function showLock(poseMe, poseOpp, result, { grasp = true, digits = null } = {}) {
   rig.update(poseMe);
   oppOuter.position.copy(result.offset);
   oppOuter.updateMatrixWorld(true);
   oppRig.update(poseOpp);
+  if (digits) {
+    _digits(rig, digits.me);
+    _digits(oppRig, digits.opp);
+  } else if (grasp) {
+    return graspEachOther(rig, oppRig, { reachMe: poseMe.grip / FULL_GRIP, reachOpp: poseOpp.grip / FULL_GRIP });
+  }
+  return null;
+}
+
+let lastGrasp = 0;
+/** Fingers that fell behind a slider catch up, at most a few times a second. */
+function catchUpGrasp(now) {
+  const m = state.match;
+  if (!m.graspDue || now - lastGrasp < 120) return;
+  lastGrasp = now;
+  m.graspDue = false;
+  showLock(m.result.poses.meRad, m.result.poses.oppRad, m.result);
 }
 
 // The grip curves: one parameter per task, so a slider never waits on them.
@@ -317,7 +346,10 @@ const BREAK = { push: 1.5, hold: 0.8, back: 0.6 };
 function playBreak() {
   const m = state.match;
   if (!m.result || m.anim) return;
-  m.anim = { ...solver.breakdown(m.result), t: 0, buzzed: false };
+  const broken = solver.breakdown(m.result);
+  // Close the hands once per keyframe now, so playback only blends angles.
+  broken.digits = broken.frames.map((f) => showLock(f.me, f.opp, m.result));
+  m.anim = { ...broken, t: 0, buzzed: false };
   matchPanel.setPlaying(true);
   telegram.haptic('medium');
 }
@@ -346,7 +378,7 @@ function stepBreak(dt) {
     }
   } else if (a.t < push + hold + back) u = 1 - (a.t - push - hold) / back;
   else {
-    showLock(m.result.poses.meRad, m.result.poses.oppRad, m.result);
+    showLock(m.result.poses.meRad, m.result.poses.oppRad, m.result, { digits: a.digits[0] });
     overlays.match.contact.copy(m.result.contact);
     stopBreak();
     return;
@@ -355,8 +387,12 @@ function stepBreak(dt) {
   const i = Math.min(Math.floor(f), a.frames.length - 2);
   const w = f - i;
   const mix = (p, q) => Object.fromEntries(Object.keys(p).map((k) => [k, p[k] + (q[k] - p[k]) * w]));
-  showLock(mix(a.frames[i].me, a.frames[i + 1].me), mix(a.frames[i].opp, a.frames[i + 1].opp), m.result);
-  overlays.match.contact.copy(rig.hand.localToWorld(_grip.copy(m.result.at.me)));
+  const blend = (p, q) => p.map((d, j) => d.map((v, k) => v + (q[j][k] - v) * w));
+  const [da, db] = [a.digits[i], a.digits[i + 1]];
+  showLock(mix(a.frames[i].me, a.frames[i + 1].me), mix(a.frames[i].opp, a.frames[i + 1].opp), m.result, {
+    digits: { me: blend(da.me, db.me), opp: blend(da.opp, db.opp) },
+  });
+  overlays.match.contact.copy(rig.hand.localToWorld(_grip.copy(m.result.bear.me)));
 }
 
 function selectExercise(id) {
@@ -543,7 +579,7 @@ function frame(now) {
     stepBreak(dt);
     muscles.update(state.acts);
     oppMuscles.update(state.match.oppActs);
-  }
+  } else catchUpGrasp(now);
 
   const danger = state.mode === 'error' && Boolean(ex.error.danger);
   if (state.mode === 'error') {
@@ -590,7 +626,7 @@ function frame(now) {
 
 // `?debug` exposes the internals in the console.
 if (new URLSearchParams(location.search).has('debug')) {
-  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, view, state, renderer, scene, playBreak };
+  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBreak, solveMatch };
 }
 
 layout();

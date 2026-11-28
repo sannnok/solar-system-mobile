@@ -51,10 +51,10 @@ export function createRimMaterial({ color, base = 0.02, strength = 0.5, power = 
 }
 
 /** Opaque bone with a soft rim; `uGlow` tints it red for the danger overlay. */
-export function createBoneMaterial() {
+export function createBoneMaterial({ color = 0xd8d0bf } = {}) {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uColor: { value: new THREE.Color(0xd8d0bf) },
+      uColor: { value: new THREE.Color(color) },
       uGlow: { value: 0 },
     },
     vertexShader: VERTEX,

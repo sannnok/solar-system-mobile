@@ -94,13 +94,35 @@ export const GRIP_PARAMS = [
   { key: 'rotation', label: 'Поворот замка', min: -40, max: 40, step: 2 },
 ];
 
-// Along the hand (hand-local y, wrist at 0, knuckles at 1.0) and off the palm (x, palm side −).
+// Where the other hand bears on yours, by how far along your hand (y, wrist 0,
+// knuckles 1.0): off the palm (x, palm side −) and across it (z, thumb side −).
+// The hands meet web to web — the crotch of one thumb in the crotch of the other —
+// so the thumbs end up side by side over the top and lock, and each hand's
+// fingers reach past the other hand to wrap its far edge. A shallow grip slides
+// the meeting point out along the index finger; a deep one down into the heel.
 const PROFILE = [
-  [0.25, -0.05],
-  [0.62, -0.16], // heel of the palm: deep
-  [0.8, -0.25], // middle of the palm
-  [1.0, -0.42], // the knuckle line: on the fingers
+  [0.25, -0.1],
+  [0.6, -0.3], // deep: webs jammed together, heels of the palms touching
+  [0.8, -0.33], // middle
+  [1.0, -0.42], // on the fingers: the index knuckle
   [1.15, -0.5], // fingertips
+];
+const WEB = [
+  [0.25, -0.3],
+  [0.6, -0.45],
+  [0.8, -0.4],
+  [1.0, -0.27],
+  [1.15, -0.2],
+];
+// Where the force goes through: the centre of pressure, in the middle of the palm
+// where the two palms overlap (and out on the fingers in a shallow grip). The webs
+// say where the hands sit; this says where they push.
+const BEAR = [
+  [0.25, -0.05],
+  [0.6, -0.16],
+  [0.8, -0.25],
+  [1.0, -0.42],
+  [1.15, -0.5],
 ];
 // Share of full grip strength the fingers can use, by where the other hand sits in them:
 // wrapped all round it like a dynamometer handle, down to a fingertip pinch.
@@ -116,7 +138,7 @@ const PATCH = [
   [1.0, 0.04],
   [1.15, 0.03],
 ];
-const DEPTH_Y = [1.0, 0.62]; // depth 0 → 1
+const DEPTH_Y = [1.0, 0.6]; // depth 0 → 1
 const STRAP_Y = 0.42;
 const Y_RANGE = [0.25, 1.15];
 
@@ -132,7 +154,7 @@ const table = (rows, y) => {
   return rows[rows.length - 1][1];
 };
 
-/** Hand-local points where each athlete bears on the other's hand. */
+/** Hand-local points where the two hands meet, web to web, for each athlete. */
 export function gripPoints(grip) {
   const base = grip.straps ? STRAP_Y : DEPTH_Y[0] + (DEPTH_Y[1] - DEPTH_Y[0]) * grip.depth;
   const shift = 0.1 * grip.height; // cm → dm
@@ -140,8 +162,10 @@ export function gripPoints(grip) {
   const yMe = clamp(base - shift);
   const yOpp = clamp(base + shift);
   return {
-    me: new THREE.Vector3(table(PROFILE, yMe), yMe, 0),
-    opp: new THREE.Vector3(table(PROFILE, yOpp), yOpp, 0),
+    me: new THREE.Vector3(table(PROFILE, yMe), yMe, table(WEB, yMe)),
+    opp: new THREE.Vector3(table(PROFILE, yOpp), yOpp, table(WEB, yOpp)),
+    bearMe: new THREE.Vector3(table(BEAR, yMe), yMe, 0),
+    bearOpp: new THREE.Vector3(table(BEAR, yOpp), yOpp, 0),
   };
 }
 
@@ -196,6 +220,28 @@ const TURN = 8; // weight of a radian off the set rotation of the lock
 const GOAL = 3; // weight of a decimetre between the lock and where the winner drives it
 const PALM = new THREE.Vector3(-1, 0, 0); // hand-local, out of the palm
 const ALONG = new THREE.Vector3(0, 1, 0); // hand-local, wrist to fingers
+
+/**
+ * Signed angle between the two hands' long axes, measured in the plane of the
+ * palms about the normal out of my palm: how the hands cross in the clasp.
+ */
+export function crossing(nMe, nOpp, uMe, uOpp) {
+  const n = nMe.clone().sub(nOpp).normalize();
+  const a = uMe.clone().addScaledVector(n, -uMe.dot(n));
+  const b = uOpp.clone().addScaledVector(n, -uOpp.dot(n));
+  return Math.atan2(a.clone().cross(b).dot(n), a.dot(b));
+}
+export const CLASP = { cross: null, weight: 3 };
+
+/** Anatomical ranges, radians, in the rig's joint coordinates (see strength.js for signs). */
+const LIMITS = {
+  pron: [-85 * DEG, 85 * DEG],
+  flex: [-70 * DEG, 80 * DEG],
+  dev: [-35 * DEG, 25 * DEG],
+  elbow: [-60 * DEG, 70 * DEG],
+  ir: [-60 * DEG, 70 * DEG],
+};
+const LIMIT = 20;
 
 /** How far a link gives way in the break animation, radians. */
 const YIELD = { pron: 45 * DEG, flex: 50 * DEG, dev: 35 * DEG, elbow: 40 * DEG, ir: 70 * DEG };
@@ -264,9 +310,12 @@ export class MatchSolver {
       free.forEach(([p, k], i) => (p[k] = x[i]));
       const a = this.#point(this.me, poseMe, atMe);
       const nMe = this.#palm(this.me);
+      const uMe = ALONG.clone().transformDirection(this.me.rig.hand.matrixWorld);
       const b = this.#point(this.opp, poseOpp, atOpp);
       const nOpp = this.#palm(this.opp);
+      const uOpp = ALONG.clone().transformDirection(this.opp.rig.hand.matrixWorld);
       const out = [];
+      if (CLASP.cross !== null) out.push((crossing(nMe, nOpp, uMe, uOpp) - CLASP.cross) * CLASP.weight);
       if (goal) {
         const off = a.clone().sub(goal);
         out.push(off.x * GOAL, off.y * GOAL, off.z * GOAL);
@@ -279,6 +328,8 @@ export class MatchSolver {
       }
       if (rotation !== null) out.push(((poseMe.pron + poseOpp.pron) / 2 - rotation) * TURN);
       free.forEach(([p, k], i) => out.push((x[i] - target(p)[k]) * STIFF[k] * stiff(p, k)));
+      // A joint past its anatomical range pushes back hard.
+      free.forEach(([, k], i) => out.push((Math.max(0, x[i] - LIMITS[k][1]) + Math.min(0, x[i] - LIMITS[k][0])) * LIMIT));
       return out;
     };
     leastSquares(
@@ -351,8 +402,8 @@ export class MatchSolver {
     if (rotation !== null) poseMe.pron = poseOpp.pron = rotation;
     const free = [...JOINTS.map((k) => [poseMe, k]), ...JOINTS.map((k) => [poseOpp, k])];
     this.#lock(poseMe, poseOpp, at.me, at.opp, free, (p) => (p === poseMe ? targetMe : targetOpp), { rotation });
-    const contact = this.#point(this.me, poseMe, at.me);
-    const mismatch = contact.clone().sub(this.#point(this.opp, poseOpp, at.opp));
+    const dock = this.#point(this.me, poseMe, at.me);
+    const mismatch = dock.clone().sub(this.#point(this.opp, poseOpp, at.opp));
     this.opp.outer.position.add(mismatch);
     this.opp.outer.updateMatrixWorld(true);
     this.me.rig.update(poseMe);
@@ -360,9 +411,20 @@ export class MatchSolver {
     this.opp.rig.update(poseOpp);
     const facing = -nMe.dot(this.#palm(this.opp));
 
+    // The force goes through one world point, the centre of pressure halfway
+    // between the two palms' bearing points; each hand carries it at the spot of
+    // its own that sits there.
+    const contact = this.#point(this.me, poseMe, at.bearMe)
+      .add(this.#point(this.opp, poseOpp, at.bearOpp))
+      .multiplyScalar(0.5);
+    this.me.rig.update(poseMe);
+    const bear = { me: this.me.rig.hand.worldToLocal(contact.clone()) };
+    this.opp.rig.update(poseOpp);
+    bear.opp = this.opp.rig.hand.worldToLocal(contact.clone());
+
     // 2–3. Efforts and the contested wrench on my hand.
-    const motionMe = handMotion(this.me.rig, poseMe, at.me);
-    const motionOpp = handMotion(this.opp.rig, poseOpp, at.opp);
+    const motionMe = handMotion(this.me.rig, poseMe, bear.me);
+    const motionOpp = handMotion(this.opp.rig, poseOpp, bear.opp);
     const eMe = this.#effort(this.me, techMe, motionMe);
     const eOpp = this.#effort(this.opp, techOpp, motionOpp);
     const W = {
@@ -401,6 +463,8 @@ export class MatchSolver {
       facing,
       rotation: (poseMe.pron + poseOpp.pron) / 2 / DEG,
       contact,
+      dock,
+      bear,
       efforts: { me: eMe, opp: eOpp },
       wrench: W,
       fingers,
@@ -450,7 +514,7 @@ export class MatchSolver {
       const at = result.at[winner];
       for (let i = 0; i < count; i++) {
         const t = i / (count - 1);
-        const goal = result.contact.clone().addScaledVector(pull, 1.3 * t);
+        const goal = result.dock.clone().addScaledVector(pull, 1.3 * t);
         const pose = poses[winner];
         const free = JOINTS.map((k) => [pose, k]);
         leastSquares(
@@ -458,7 +522,13 @@ export class MatchSolver {
           (x) => {
             free.forEach(([p, k], j) => (p[k] = x[j]));
             const gap = this.#point(side, pose, at).sub(goal);
-            return [gap.x * GAP, gap.y * GAP, gap.z * GAP, ...free.map(([, k], j) => (x[j] - start[winner][k]) * STIFF[k] * DRIVING[k])];
+            return [
+              gap.x * GAP,
+              gap.y * GAP,
+              gap.z * GAP,
+              ...free.map(([, k], j) => (x[j] - start[winner][k]) * STIFF[k] * DRIVING[k]),
+              ...free.map(([, k], j) => (Math.max(0, x[j] - LIMITS[k][1]) + Math.min(0, x[j] - LIMITS[k][0])) * LIMIT),
+            ];
           },
           25,
         );
@@ -484,7 +554,7 @@ export class MatchSolver {
       this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses.me ? start.me : start.opp), {
         // The lock keeps its turn unless the rotation itself is what gives way.
         rotation: q === 'pron' ? null : turn,
-        goal: result.contact.clone().addScaledVector(drive, DRIVE * t),
+        goal: result.dock.clone().addScaledVector(drive, DRIVE * t),
         stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
         hold: 4 * GAP, // the hands stay locked; the drive goes only as far as they can
 
