@@ -64,9 +64,11 @@ function makeArcArrow(color, radius, arc = Math.PI * 1.15) {
 }
 
 export class Overlays {
-  constructor(scene, rig, labelLayer) {
+  /** `ground(x, z)` is the height a cable post stands on there: the tabletop or the floor. */
+  constructor(scene, rig, labelLayer, { ground = () => 0 } = {}) {
     this.scene = scene;
     this.rig = rig;
+    this.ground = ground;
     this.group = new THREE.Group();
     scene.add(this.group);
 
@@ -146,8 +148,9 @@ export class Overlays {
       this.anchor = anchor;
       this.pulley.position.copy(anchor);
       this.pulley.lookAt(0, anchor.y, 0);
-      this.post.position.set(anchor.x, 0, anchor.z);
-      this.post.scale.set(1, Math.max(anchor.y - 0.18, 0.01), 1);
+      const base = this.ground(anchor.x, anchor.z);
+      this.post.position.set(anchor.x, base, anchor.z);
+      this.post.scale.set(1, Math.max(anchor.y - 0.18 - base, 0.01), 1);
     }
   }
 

@@ -5,6 +5,8 @@
  * file only draws it.
  */
 
+import { scrubbing } from './drawer.js';
+
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => (n < 10 ? n.toFixed(1) : Math.round(n).toString()).replace('.', ',');
 
@@ -31,6 +33,7 @@ export function createWeakPanel({ on }) {
   });
 
   el.force.addEventListener('input', () => on.force(Number(el.force.value)));
+  scrubbing(el.card, el.force, el.force.closest('label'));
   $('weak-close').addEventListener('click', () => on.close());
   $('weak-edit').addEventListener('click', () => on.edit());
 

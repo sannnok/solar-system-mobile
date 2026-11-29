@@ -27,12 +27,13 @@ import {
 } from './data/match.js';
 import { createMatchPanel } from './matchPanel.js';
 import { createMaximaPanel } from './maxima.js';
+import { createDrawer } from './drawer.js';
 import { gainInTest } from './data/tests.js';
 import { CameraRig, VIEWS } from './render/camera.js';
 import { MuscleSystem } from './render/muscles.js';
 import { Overlays } from './render/overlays.js';
 import { Rig } from './render/rig.js';
-import { createStage } from './render/stage.js';
+import { createStage, groundUnder } from './render/stage.js';
 import { graspEachOther } from './render/grasp.js';
 import { telegram } from './telegram.js';
 import { createUI } from './ui.js';
@@ -61,7 +62,7 @@ const scene = new THREE.Scene();
 const mirrored = new THREE.Group();
 mirrored.scale.x = -1;
 scene.add(mirrored);
-createStage(scene, mirrored);
+const table = createStage(scene, { padDistance: PAD_DISTANCE });
 
 const rig = new Rig();
 const ghost = new Rig({ ghost: true });
@@ -76,7 +77,7 @@ scene.add(muscles.group);
 muscles.captureRest();
 
 // The opponent for the match: the same arm turned 180° about the vertical
-// (not mirrored — that would be a left arm), with its own pad and peg.
+// (not mirrored — that would be a left arm). His pad and peg are the table's.
 const oppOuter = new THREE.Group();
 oppOuter.rotation.y = Math.PI;
 oppOuter.position.set(0, 0, PAD_DISTANCE);
@@ -86,14 +87,6 @@ oppOuter.add(oppMirror);
 scene.add(oppOuter);
 const oppRig = new Rig({ tone: { bone: 0xe9c29a, skin: 0xffa860 } });
 oppMirror.add(oppRig.root);
-const oppPad = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.14, 1.4), new THREE.MeshStandardMaterial({ color: 0x1b2532, roughness: 0.9 }));
-oppPad.position.set(0.05, 0.07, 0);
-const oppPeg = new THREE.Mesh(
-  new THREE.CylinderGeometry(0.11, 0.11, 2.1, 16),
-  new THREE.MeshStandardMaterial({ color: 0x3a4553, metalness: 0.85, roughness: 0.3 }),
-);
-oppPeg.position.set(-2.6, 1.05, -0.6);
-oppMirror.add(oppPad, oppPeg);
 oppOuter.updateMatrixWorld(true);
 const oppMuscles = new MuscleSystem(oppRig, MUSCLES, time);
 scene.add(oppMuscles.group);
@@ -103,7 +96,7 @@ oppMuscles.group.visible = false;
 const solver = new MatchSolver();
 
 const view = new CameraRig(canvas);
-const overlays = new Overlays(scene, rig, document.getElementById('labels'));
+const overlays = new Overlays(scene, rig, document.getElementById('labels'), { ground: (x, z) => groundUnder(table, x, z) });
 const infoById = new Map(MUSCLES.map((m) => [m.id, m]));
 const LEVERAGE = Object.fromEntries(MUSCLES.filter((m) => m.leverage).map((m) => [m.id, m.leverage]));
 const probe = new Rig({ probe: true });
@@ -277,7 +270,7 @@ function enterMatch() {
   solveMatch(true);
   // Aim at the grip, a little below it so both elbows stay in frame.
   const c = state.match.result.contact;
-  view.setShift([c.x, c.y - 0.7 - 2.35, c.z + 0.2], 1.3);
+  view.setShift([c.x, c.y - 0.7 - 2.35, c.z + 0.2], 1.1);
   view.go('side');
   ui.setView('side');
   telegram.haptic('select');
@@ -646,7 +639,19 @@ window.addEventListener('keydown', (e) => {
 let width = 1;
 let height = 1;
 
+// The sheet pulls down to a peek: the verdict in a match, the phase and timeline in an exercise.
+const drawer = createDrawer({
+  sheet: ui.el.sheet,
+  handle: document.getElementById('sheet-grip'),
+  peek() {
+    const keep = state.match.on ? document.querySelector('.match__result') : document.querySelector('.timeline');
+    return keep.offsetTop + keep.offsetHeight + 10;
+  },
+  onChange: () => layout(),
+});
+
 function layout() {
+  drawer.refresh();
   width = canvas.clientWidth;
   height = canvas.clientHeight;
   renderer.setSize(width, height, false);

@@ -2,8 +2,10 @@
  * The arm: a small kinematic chain with real joint axes, a bone layer, a skin
  * layer and the training handle.
  *
- * Units are decimetres. y is up and the table top is y = 0. The athlete sits on
- * the −z side facing +z, and this is a right arm, so +x is the athlete's right.
+ * Units are decimetres. y is up; the elbow centre is 0.42 above y = 0 and its
+ * pad's surface 0.14 (the tabletop is lower still, see stage.js). The athlete
+ * stands on the −z side facing +z, and this is a right arm, so +x is the
+ * athlete's right.
  *
  * These are the coordinates of a mirror image: facing +z in a right-handed
  * system, your right hand is at −x, so main.js parents the root under a group

@@ -5,6 +5,8 @@
  * physics is in data/match.js; this only draws it and reports choices.
  */
 
+import { scrubbing } from './drawer.js';
+
 const $ = (id) => document.getElementById(id);
 const pct = (x) => `${Math.round(x * 100)}%`;
 const signed = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))}%`;
@@ -87,6 +89,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       input.setAttribute('aria-label', p.label);
       input.addEventListener('input', () => on.grip({ [p.key]: Number(input.value) }, false));
       input.addEventListener('change', () => on.grip({ [p.key]: Number(input.value) }, true));
+      scrubbing($('sheet'), input, row);
       el.grip.append(row);
       return [p.key, { p, row, input, out: row.querySelector('output'), svg: row.querySelector('svg') }];
     }),

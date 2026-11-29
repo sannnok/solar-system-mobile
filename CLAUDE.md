@@ -77,6 +77,13 @@ UI text is in Russian, and so is the conversation with the user.
 - Every new physical claim gets an invariant in `scripts/check-armlab.mjs`.
 - Phone layout: the sheet must leave both elbows in frame. Check with Playwright
   at 390×844.
+- The sheet is a drawer (`drawer.js`): its handle pulls it down to a peek and
+  the camera reframes after it settles (a timer, not transitionend: a drag can
+  end exactly where the slide would). OrbitControls caps the distance at 18,
+  so the expanded match view is limited by that cap, not by the zoom.
+- The table is world-space and built to WAF (`render/stage.js`): the elbow pad's
+  top is y = 0.14, the tabletop y = −0.37, the floor ~ −10.5. Cable posts stand
+  on the tabletop or, past its edge, on the floor.
 
 ## What the model says, and what is open
 

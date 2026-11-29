@@ -371,6 +371,82 @@ button {
   }
 }
 
+/* The sheet is a drawer: its handle pulls it down to a peek (drawer.js). */
+.sheet {
+  padding-top: 18px;
+  transform: translateY(var(--drawer-y, 0px));
+  transition:
+    transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.sheet.is-dragging {
+  transition: none;
+}
+
+@media (min-width: 720px) {
+  .sheet {
+    transform: translateX(-50%) translateY(var(--drawer-y, 0px));
+  }
+}
+
+.sheet__grip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab;
+  touch-action: none;
+}
+
+.sheet__grip i {
+  width: 42px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: background-color 0.2s;
+}
+
+.sheet.is-down .sheet__grip i {
+  background: var(--accent);
+}
+
+/* While a slider is dragged, the sheet goes see-through but for that slider. */
+.sheet.is-scrubbing,
+.card.is-scrubbing {
+  background: transparent;
+  border-color: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.sheet > *,
+.match > *,
+.grip > *,
+.card > * {
+  transition: opacity 0.15s;
+}
+
+.sheet.is-scrubbing > *:not(.match),
+.sheet.is-scrubbing .match > *:not(.grip),
+.sheet.is-scrubbing .grip > *:not(.is-kept),
+.card.is-scrubbing > *:not(.is-kept) {
+  opacity: 0.08;
+}
+
+.is-scrubbing .is-kept {
+  border-radius: 10px;
+  background: rgba(7, 11, 18, 0.6);
+}
+
 .phase,
 .error-card,
 .timeline,
