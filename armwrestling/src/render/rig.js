@@ -11,10 +11,20 @@
  * in the unmirrored "rig space" and reads as a right arm with +x to the right.
  *
  * Frames, all relative to `root`:
+ *   body     the shoulder centre as the trunk carries it. It only translates:
+ *            the elbow stays on its pad, so when the humerus swings the
+ *            shoulder (and the body behind it) moves instead. Unless a pose
+ *            says where the body is (bx, by, bz, metres from rest), it goes
+ *            wherever keeps the elbow on the pad.
+ *   torso    the chest, neck and head, hung from the shoulder and leaned
+ *            about the hips so the hips stay put when the shoulder moves.
+ *            Muscle points in the 'T' frame live here.
  *   upper    shoulder centre. +Y runs to the elbow, +Z is anterior (the side
  *            the forearm folds onto), +X is medial. Internal rotation of the
  *            shoulder is a turn about +Y — with the elbow on the pad, that is
  *            exactly what sweeps the forearm sideways in side pressure.
+ *            Flexion (sflex) raises the elbow forward, about the body's −X;
+ *            horizontal adduction (hadd) carries it medially, about −Y.
  *   forearm  elbow centre. +Y runs to the wrist, −X is palmar and +X dorsal; at
  *            the wrist −Z is the thumb side and +Z the little finger. Carries
  *            the ulna, which does not take part in pronation.
@@ -52,6 +62,8 @@ export const HANDLE = {
 
 /** Torso-relative points ('T' frame) are offsets from the shoulder centre. */
 export const CHEST_CENTRE = v3(-1.5, -0.8, -0.7);
+/** The hips, from the shoulder: the trunk leans about them when the shoulder moves. */
+const HIP = v3(-1.3, -4.6, -1.5);
 
 const AX = v3(1, 0, 0);
 const AY = v3(0, 1, 0);
@@ -89,8 +101,39 @@ const THUMB_BONE = [0.05, 0.045, 0.036];
 export const THUMB_SKIN = [0.12, 0.095, 0.085];
 
 const _q = new THREE.Quaternion();
+const _qs = new THREE.Quaternion();
+const _qh = new THREE.Quaternion();
 const _m = new THREE.Matrix4();
 const _v = new THREE.Vector3();
+const _hv = new THREE.Vector3();
+const _a = new THREE.Vector3();
+const _c = new THREE.Vector3();
+
+/** The humerus's orientation in the body frame: swung by flexion and horizontal adduction, turned about its own axis. */
+function humerus(p, target) {
+  return target
+    .setFromAxisAngle(AY, -(p.hadd ?? 0))
+    .multiply(_qs.setFromAxisAngle(AX, -(p.sflex ?? 0)))
+    .multiply(qUpper)
+    .multiply(_q.setFromAxisAngle(AY, p.ir ?? 0));
+}
+
+/**
+ * Where the body holds the shoulder, metres from rest (rig space), for a pose
+ * whose elbow stays on the pad. Statics needs it spelled out: then a turn of
+ * the shoulder with the body held moves the elbow, and the pad can push back.
+ */
+export function bodyOffset(pose) {
+  const hv = _hv.set(0, UPPER_LEN, 0).applyQuaternion(humerus(pose, _qh));
+  return { bx: (ELBOW.x - hv.x - SHOULDER.x) / 10, by: (ELBOW.y - hv.y - SHOULDER.y) / 10, bz: (ELBOW.z - hv.z - SHOULDER.z) / 10 };
+}
+
+/** A pose with the shoulder's swing and the body spelled out (see bodyOffset), unless they already are. */
+export function withBody(pose) {
+  if (pose.bx !== undefined && pose.sflex !== undefined && pose.hadd !== undefined) return pose;
+  const full = { sflex: 0, hadd: 0, ...pose };
+  return pose.bx === undefined ? { ...full, ...bodyOffset(full) } : full;
+}
 
 export class Rig {
   /**
@@ -103,15 +146,18 @@ export class Rig {
     this.ghost = ghost;
     this.probe = probe;
     this.root = new THREE.Group();
+    this.body = new THREE.Group();
+    this.body.position.copy(SHOULDER);
+    this.torso = new THREE.Group();
     this.upper = new THREE.Group();
-    this.upper.position.copy(SHOULDER);
     this.forearm = new THREE.Group();
     this.forearm.position.set(0, UPPER_LEN, 0);
     this.distal = new THREE.Group();
     this.distal.matrixAutoUpdate = false;
     this.hand = new THREE.Group();
     this.hand.position.copy(WRIST);
-    this.root.add(this.upper);
+    this.root.add(this.body);
+    this.body.add(this.torso, this.upper);
     this.upper.add(this.forearm);
     this.forearm.add(this.distal);
     this.distal.add(this.hand);
@@ -152,9 +198,17 @@ export class Rig {
     this.update({ pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, grip: 0.95 });
   }
 
-  /** Apply a pose (radians, grip 0..1) and refresh every world matrix. */
+  /**
+   * Apply a pose (radians, grip 0..1; bx, by, bz in metres) and refresh every
+   * world matrix. Without bx/by/bz the body follows the elbow pin.
+   */
   update(p) {
-    this.upper.quaternion.copy(qUpper).multiply(_q.setFromAxisAngle(AY, p.ir));
+    humerus(p, this.upper.quaternion);
+    if (p.bx === undefined) this.body.position.copy(ELBOW).sub(_hv.set(0, UPPER_LEN, 0).applyQuaternion(this.upper.quaternion));
+    else this.body.position.set(SHOULDER.x + 10 * p.bx, SHOULDER.y + 10 * p.by, SHOULDER.z + 10 * p.bz);
+    // The trunk leans about the hips to carry the shoulder there.
+    _c.copy(this.body.position).sub(SHOULDER);
+    this.torso.quaternion.setFromUnitVectors(_a.copy(HIP).normalize(), _c.negate().add(HIP).normalize());
     this.forearm.quaternion.setFromAxisAngle(AX, p.elbow).multiply(qForeRel);
 
     // Rotate about the axis through the radial head: T(P)·R·T(−P).
@@ -195,7 +249,7 @@ export class Rig {
       case 'M':
         return target.copy(local).applyMatrix4(this.hand.matrixWorld);
       case 'T':
-        return target.copy(local).add(SHOULDER).applyMatrix4(this.root.matrixWorld);
+        return target.copy(local).applyMatrix4(this.torso.matrixWorld);
       default:
         throw new Error(`Unknown frame ${frame}`);
     }
@@ -203,7 +257,7 @@ export class Rig {
 
   /** Which way is "out of the limb" at that point — muscles flatten against it. */
   outwardToWorld(frame, local, target) {
-    if (frame === 'T') return target.copy(local).sub(CHEST_CENTRE).transformDirection(this.root.matrixWorld);
+    if (frame === 'T') return target.copy(local).sub(CHEST_CENTRE).transformDirection(this.torso.matrixWorld);
     target.set(local.x, 0, frame === 'M' ? local.z * 0.5 : local.z);
     if (target.lengthSq() < 1e-6) target.set(0, 0, 1);
     target.normalize();
@@ -223,7 +277,7 @@ export class Rig {
     }
   }
 
-  /** A direction given in one of the rig's frames (rig space for 'T'), in world space. */
+  /** A direction given in one of the rig's frames (the torso's for 'T'), in world space. */
   directionToWorld(frame, local, dir, target) {
     target.copy(dir);
     if (frame[0] === 'D') return target.transformDirection(this.#phalanx(frame).matrixWorld);
@@ -240,7 +294,7 @@ export class Rig {
       case 'M':
         return target.transformDirection(this.hand.matrixWorld);
       default:
-        return target.transformDirection(this.root.matrixWorld);
+        return target.transformDirection(this.torso.matrixWorld);
     }
   }
 
@@ -318,10 +372,7 @@ export class Rig {
     bone(this.distal, boneBetween(v3(0.2, -0.02, -0.02), v3(0, 2.54, -0.17), 0.1, 0.062, 0.15, m));
 
     // Clavicle, for a sense of where the body is. The ghost is only an arm.
-    const s = SHOULDER;
-    if (!this.ghost) {
-      bone(this.root, boneBetween(s.clone().add(v3(-1.35, 0.28, 0.35)), s.clone().add(v3(-0.1, 0.33, 0.06)), 0.07, 0.05, 0.08, m));
-    }
+    if (!this.ghost) bone(this.torso, boneBetween(v3(-1.35, 0.28, 0.35), v3(-0.1, 0.33, 0.06), 0.07, 0.05, 0.08, m));
 
     // Carpals: two rows of four.
     for (const [y, zs] of [
@@ -360,11 +411,10 @@ export class Rig {
 
     // Torso, neck and head — faint, just enough to read the posture.
     if (this.ghost) return;
-    const s = SHOULDER;
-    const torso = skin(this.root, ellipsoid(s.clone().add(v3(-1.45, -1.25, -0.6)), v3(1.45, 2.05, 0.9), mat, 32));
+    const torso = skin(this.torso, ellipsoid(v3(-1.45, -1.25, -0.6), v3(1.45, 2.05, 0.9), mat, 32));
     torso.rotation.x = 0.3;
-    skin(this.root, capsuleBetween(s.clone().add(v3(-1.45, 0.4, -0.45)), s.clone().add(v3(-1.45, 1.15, -0.25)), 0.32, mat, 16));
-    skin(this.root, ellipsoid(s.clone().add(v3(-1.45, 1.65, -0.05)), v3(0.5, 0.62, 0.56), mat, 24));
+    skin(this.torso, capsuleBetween(v3(-1.45, 0.4, -0.45), v3(-1.45, 1.15, -0.25), 0.32, mat, 16));
+    skin(this.torso, ellipsoid(v3(-1.45, 1.65, -0.05), v3(0.5, 0.62, 0.56), mat, 24));
   }
 
   #buildHand() {

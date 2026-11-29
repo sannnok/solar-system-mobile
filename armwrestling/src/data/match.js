@@ -29,14 +29,20 @@
  *     limited by the first link to reach its maximum (strength.js). The weaker
  *     athlete breaks there; the other's ratio is the margin.
  *
- * It explains a lock-up, it does not predict a match: grip geometry and the
- * finger model are estimates we have not calibrated, and the body, the start
- * and fatigue are not in it.
+ *  5. Shoulder and trunk. Each elbow stays on its pad; the shoulder swings
+ *     and the body carries it. The pad pushes the elbow up and holds it by
+ *     friction, and each athlete leans on it as suits his weakest link
+ *     (mechanics.js, padLinks): what the pad does not take, the shoulder's
+ *     flexors, extensors and adductors and the trunk do.
+ *
+ * It explains a lock-up, it does not predict a match: grip geometry, the
+ * finger model and the trunk's maxima are estimates we have not calibrated,
+ * and the start and fatigue are not in it.
  */
 
 import * as THREE from 'three';
 import { Rig } from '../render/rig.js';
-import { JOINTS, demandsFromTorques, handMotion, wrenchTorques } from './mechanics.js';
+import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 
 export const PAD_DISTANCE = 3.2; // dm, elbow to elbow
@@ -45,31 +51,43 @@ const G = 9.81;
 const GRIP_ACTION = ACTIONS.find((a) => a.id === 'grip');
 
 /**
- * `pose` in degrees; `pull` in rig space (−z towards yourself, −x towards your
- * pad, +y up); `twist` in metres of torque per newton of pull, through the
- * athlete's own joints (+ pronation, flexion, radial deviation).
+ * `pose` in degrees (sflex − puts the shoulder up over the arm, + down behind
+ * it); `pull` in rig space (−z towards yourself, −x towards your pad, +y up);
+ * `twist` in metres of torque per newton of pull, through the athlete's own
+ * joints (+ pronation, flexion, radial deviation).
  */
 export const TECHNIQUES = [
   {
     id: 'hook',
     label: 'Крюк',
-    pose: { pron: -30, flex: 28, dev: 0, elbow: 8, ir: 6, grip: 0.95 },
+    pose: { pron: -30, flex: 28, dev: 0, elbow: 8, ir: 6, sflex: 0, hadd: 0, grip: 0.95 },
     pull: [-0.45, -0.1, -1],
     twist: { pron: -0.025, flex: 0.02 },
   },
   {
     id: 'top',
     label: 'Верх',
-    pose: { pron: 30, flex: 8, dev: 18, elbow: -6, ir: -6, grip: 0.95 },
+    pose: { pron: 30, flex: 8, dev: 18, elbow: -6, ir: -6, sflex: 0, hadd: 0, grip: 0.95 },
     pull: [0.05, 0.6, -1],
     twist: { pron: 0.03, dev: 0.02, flex: 0.005 },
   },
   {
     id: 'side',
     label: 'Боковое',
-    pose: { pron: -10, flex: 20, dev: 0, elbow: 0, ir: 12, grip: 0.95 },
+    pose: { pron: -10, flex: 20, dev: 0, elbow: 0, ir: 12, sflex: 0, hadd: 0, grip: 0.95 },
     pull: [-1, -0.15, -0.25],
     twist: { flex: 0.015, pron: -0.01 },
+  },
+  {
+    // The press (triceps or flop-wrist press): the shoulder goes up over the
+    // hand and behind it (to the athlete's right, so the push to the pad runs
+    // along the forearm's arc), the elbow opens, the wrist gives back, and the
+    // triceps, the chest and the body's weight push the other hand down to the pad.
+    id: 'press',
+    label: 'Пресс',
+    pose: { pron: 0, flex: -15, dev: 5, elbow: -20, ir: 20, sflex: -25, hadd: 20, grip: 0.95 },
+    pull: [-1, -0.6, 0],
+    twist: { pron: 0.01 },
   },
 ];
 
@@ -213,8 +231,10 @@ function place(opponent) {
   return { rig, outer };
 }
 
+/** The coordinates a lock can move: the arm's joints and the shoulder's swing (the body follows the elbow pin). */
+const ARM = [...JOINTS, ...SHOULDER_COORDS];
 /** How stiffly each technique keeps its own joint angles while the arms settle into one grip. */
-const STIFF = { pron: 0.5, flex: 0.8, dev: 0.8, elbow: 0.6, ir: 0.6 };
+const STIFF = { pron: 0.5, flex: 0.8, dev: 0.8, elbow: 0.6, ir: 0.6, sflex: 1.2, hadd: 1.2 };
 const GAP = 10; // weight of a decimetre of gap against a radian of departure
 const FACE = 6; // weight of the palms not facing each other
 const TURN = 8; // weight of a radian off the set rotation of the lock
@@ -241,14 +261,18 @@ const LIMITS = {
   dev: [-35 * DEG, 25 * DEG],
   elbow: [-60 * DEG, 70 * DEG],
   ir: [-60 * DEG, 70 * DEG],
+  sflex: [-45 * DEG, 45 * DEG],
+  hadd: [-45 * DEG, 45 * DEG],
 };
 const LIMIT = 20;
 
 /** How far a link gives way in the break animation, radians. */
-const YIELD = { pron: 45 * DEG, flex: 50 * DEG, dev: 35 * DEG, elbow: 40 * DEG, ir: 70 * DEG };
+const YIELD = { pron: 45 * DEG, flex: 50 * DEG, dev: 35 * DEG, elbow: 40 * DEG, ir: 70 * DEG, sflex: 30 * DEG, hadd: 30 * DEG };
+/** How far the trunk gives way when it is the weak link, dm: the shoulder is dragged along. */
+const YIELD_BODY = 1.2;
 const DRIVE = 2.2; // dm the winner drives the lock through the break
 // The winner drives with the arm and keeps his wrist: elbow and shoulder give, the hand does not.
-const DRIVING = { pron: 1.5, flex: 1.5, dev: 1.5, elbow: 0.25, ir: 0.25 };
+const DRIVING = { pron: 1.5, flex: 1.5, dev: 1.5, elbow: 0.25, ir: 0.25, sflex: 0.4, hadd: 0.4 };
 
 /**
  * Damped least squares (Levenberg–Marquardt) with a finite-difference
@@ -306,16 +330,22 @@ export class MatchSolver {
    * `free` lists the [pose, key] pairs that may move; each is pulled back
    * towards `target` (same pose shape) with its technique's stiffness.
    */
-  #lock(poseMe, poseOpp, atMe, atOpp, free, target, { face = true, rotation = null, goal = null, stiff = () => 1, hold = GAP } = {}) {
+  #lock(poseMe, poseOpp, atMe, atOpp, free, target, { face = true, rotation = null, goal = null, shoulder = null, stiff = () => 1, hold = GAP } = {}) {
     const residual = (x) => {
       free.forEach(([p, k], i) => (p[k] = x[i]));
+      const out = [];
+      if (shoulder) {
+        // The trunk gives way: this athlete's shoulder is carried to `shoulder.at`.
+        shoulder.side.rig.update(shoulder.side === this.me ? poseMe : poseOpp);
+        const off = shoulder.side.rig.body.getWorldPosition(new THREE.Vector3()).sub(shoulder.at);
+        out.push(off.x * GOAL, off.y * GOAL, off.z * GOAL);
+      }
       const a = this.#point(this.me, poseMe, atMe);
       const nMe = this.#palm(this.me);
       const uMe = ALONG.clone().transformDirection(this.me.rig.hand.matrixWorld);
       const b = this.#point(this.opp, poseOpp, atOpp);
       const nOpp = this.#palm(this.opp);
       const uOpp = ALONG.clone().transformDirection(this.opp.rig.hand.matrixWorld);
-      const out = [];
       if (CLASP.cross !== null) out.push((crossing(nMe, nOpp, uMe, uOpp) - CLASP.cross) * CLASP.weight);
       if (goal) {
         const off = a.clone().sub(goal);
@@ -386,9 +416,10 @@ export class MatchSolver {
 
   /**
    * Solve a lock-up. `grip` is { depth, height, rotation, straps } (see
-   * DEFAULT_GRIP). Everything returned is in world space.
+   * DEFAULT_GRIP); `pad: false` takes the elbow pads away, to compare.
+   * Everything returned is in world space.
    */
-  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp }) {
+  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true }) {
     const techMe = TECHNIQUES.find((t) => t.id === me);
     const techOpp = TECHNIQUES.find((t) => t.id === opp);
     const g = { ...DEFAULT_GRIP, ...grip };
@@ -403,7 +434,7 @@ export class MatchSolver {
     const poseMe = { ...targetMe };
     const poseOpp = { ...targetOpp };
     if (rotation !== null) poseMe.pron = poseOpp.pron = rotation;
-    const free = [...JOINTS.map((k) => [poseMe, k]), ...JOINTS.map((k) => [poseOpp, k])];
+    const free = [...ARM.map((k) => [poseMe, k]), ...ARM.map((k) => [poseOpp, k])];
     this.#lock(poseMe, poseOpp, at.me, at.opp, free, (p) => (p === poseMe ? targetMe : targetOpp), { rotation });
     const dock = this.#point(this.me, poseMe, at.me);
     const mismatch = dock.clone().sub(this.#point(this.opp, poseOpp, at.opp));
@@ -439,20 +470,24 @@ export class MatchSolver {
     const perMe = wrenchTorques(motionMe, W.F, W.M);
     const perOpp = wrenchTorques(motionOpp, W.F.clone().negate(), W.M.clone().negate());
     const fingers = this.#fingers(W, poseMe, poseOpp, at, { me: capsMe, opp: capsOpp });
-    const links = (per, caps, finger, s) => {
+    // 5. The shoulder and the trunk, each elbow on its pad (per newton: everything scales with W).
+    const padMe = padLinks(perMe, elbowMotion(this.me.rig, poseMe), capsMe, { pad });
+    const padOpp = padLinks(perOpp, elbowMotion(this.opp.rig, poseOpp), capsOpp, { pad });
+    const links = (per, caps, finger, pad, s) => {
       const list = demandsFromTorques(
         Object.fromEntries(JOINTS.map((q) => [q, per[q] * s])),
         caps,
       );
+      for (const d of pad.demands) list.push({ ...d, torque: d.torque * s, share: d.share * s });
       if (!g.straps) {
         const load = finger.load * s;
         list.push({ joint: 'grip', action: GRIP_ACTION, torque: load, max: finger.max, share: load / finger.max, unit: 'Н' });
       }
       return list.sort((a, b) => b.share - a.share);
     };
-    const limit = (per, caps, finger) => 1 / Math.max(links(per, caps, finger, 1)[0].share, 1e-9);
-    const sMe = limit(perMe, capsMe, fingers.me);
-    const sOpp = limit(perOpp, capsOpp, fingers.opp);
+    const limit = (per, caps, finger, pad) => 1 / Math.max(links(per, caps, finger, pad, 1)[0].share, 1e-9);
+    const sMe = limit(perMe, capsMe, fingers.me, padMe);
+    const sOpp = limit(perOpp, capsOpp, fingers.opp, padOpp);
     const s = Math.min(sMe, sOpp);
     const margin = sMe / sOpp - 1;
 
@@ -490,14 +525,16 @@ export class MatchSolver {
       wrench: W,
       fingers,
       zones,
+      // The pad's push on each elbow at that force, newtons (world).
+      pads: { me: padMe.R.clone().multiplyScalar(s), opp: padOpp.R.clone().multiplyScalar(s) },
       newtons: s,
       kg: s / G,
       sMe,
       sOpp,
       margin,
       winner: Math.abs(margin) < 0.03 ? 'even' : margin > 0 ? 'me' : 'opp',
-      me: links(perMe, capsMe, fingers.me, s),
-      opp: links(perOpp, capsOpp, fingers.opp, s),
+      me: links(perMe, capsMe, fingers.me, padMe, s),
+      opp: links(perOpp, capsOpp, fingers.opp, padOpp, s),
     };
   }
 
@@ -538,7 +575,7 @@ export class MatchSolver {
         const t = i / (count - 1);
         const goal = result.dock.clone().addScaledVector(pull, 1.3 * t);
         const pose = poses[winner];
-        const free = JOINTS.map((k) => [pose, k]);
+        const free = ARM.map((k) => [pose, k]);
         leastSquares(
           free.map(([p, k]) => p[k]),
           (x) => {
@@ -562,24 +599,31 @@ export class MatchSolver {
 
     // A joint gives way the direction it is pushed, and the winner drives the
     // lock through it along his own pull; his arm moves, the loser's holds on.
+    // When it is the trunk, nothing is pinned: the loser's shoulder is dragged
+    // the way it is pulled and his arm swings about the elbow on the pad.
     const q = link.joint;
+    const body = !(q in YIELD);
     const drive = result.efforts[winner].F.clone();
     const dir = -link.action.sign;
     const turn = (start.me.pron + start.opp.pron) / 2;
-    const pinned = [poses[loser], q];
-    const free = [...JOINTS.map((k) => [poses.me, k]), ...JOINTS.map((k) => [poses.opp, k])].filter(
+    const pinned = body ? [null, null] : [poses[loser], q];
+    const free = [...ARM.map((k) => [poses.me, k]), ...ARM.map((k) => [poses.opp, k])].filter(
       ([p, k]) => !(p === pinned[0] && k === pinned[1]),
     );
+    const side = this[loser];
+    side.rig.update(start[loser]);
+    const shoulderAt = side.rig.body.getWorldPosition(new THREE.Vector3());
+    const along = new THREE.Vector3(q === 'bx' ? 1 : 0, q === 'by' ? 1 : 0, q === 'bz' ? 1 : 0).transformDirection(side.rig.root.matrixWorld);
     for (let i = 0; i < count; i++) {
       const t = i / (count - 1);
-      poses[loser][q] = start[loser][q] + dir * YIELD[q] * t;
+      if (!body) poses[loser][q] = start[loser][q] + dir * YIELD[q] * t;
       this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses.me ? start.me : start.opp), {
         // The lock keeps its turn unless the rotation itself is what gives way.
         rotation: q === 'pron' ? null : turn,
         goal: result.dock.clone().addScaledVector(drive, DRIVE * t),
+        shoulder: body ? { side, at: shoulderAt.clone().addScaledVector(along, dir * YIELD_BODY * t) } : null,
         stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
         hold: 4 * GAP, // the hands stay locked; the drive goes only as far as they can
-
       });
       frames.push({ me: { ...poses.me }, opp: { ...poses.opp } });
     }

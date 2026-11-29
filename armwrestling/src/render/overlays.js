@@ -2,7 +2,8 @@
  * What the eye can't see on a real arm: the athlete's force (mint), the
  * resistance — a cable (grey) or the opponent's pull (amber) — and live
  * joint-angle readouts. In a match, glowing spots show where the grip holds
- * and how hard: palm on palm, each one's fingers, the thumb lock.
+ * and how hard: palm on palm, each one's fingers, the thumb lock; and under
+ * each elbow, how the pad pushes it (up, and by friction along the table).
  *
  * Arrows ignore depth so they stay readable through muscle and skin.
  */
@@ -24,6 +25,8 @@ const WARM = new THREE.Color(0xf29a2e);
 const HOT = new THREE.Color(0xff3347);
 const RESIST = 0xb8c4d2;
 const OPPONENT = 0xffa04d;
+const PAD = 0x8fd8ff;
+const ELBOW_DROP = 0.28; // dm from the elbow centre to the pad's surface
 
 function arrowMaterial(color) {
   return new THREE.MeshBasicMaterial({ color, transparent: true, depthTest: false, depthWrite: false });
@@ -92,6 +95,11 @@ export class Overlays {
     this.mine = makeArrow(FORCE);
     this.group.add(this.mine);
     this.mine.visible = false;
+    this.pads = [makeArrow(PAD), makeArrow(PAD)];
+    for (const arrow of this.pads) {
+      arrow.visible = false;
+      this.group.add(arrow);
+    }
     this.match = null;
     this.zones = ZONES.map((z) => {
       const mesh = new THREE.Mesh(
@@ -172,12 +180,14 @@ export class Overlays {
   }
 
   /**
-   * Enter match mode with { contact, fMe, fOpp, oppRig } (world space), or
-   * leave it with null. Exercise visuals are hidden while it lasts.
+   * Enter match mode with { contact, fMe, fOpp, oppRig, pads: { me, opp } }
+   * (world space; pads in newtons), or leave it with null. Exercise visuals
+   * are hidden while it lasts.
    */
   setMatch(match) {
     this.match = match;
     const on = Boolean(match);
+    for (const arrow of this.pads) arrow.visible = on && this.visible && Boolean(match.pads);
     for (const mesh of [this.cable, this.pulley, this.post, this.resist]) mesh.visible = !on && this.resistDef?.kind === 'cable' && (mesh !== this.resist || this.visible);
     this.opponent.visible = on ? this.visible : this.visible && this.resistDef?.kind !== 'cable';
     for (const { arrow } of this.active) arrow.visible = !on && this.visible;
@@ -222,6 +232,7 @@ export class Overlays {
     if (this.match) {
       this.mine.visible = visible;
       this.opponent.visible = visible;
+      for (const arrow of this.pads) arrow.visible = visible && Boolean(this.match.pads);
       for (const z of this.zones) z.mesh.visible = visible && z.load > 0.5;
       return;
     }
@@ -260,6 +271,23 @@ export class Overlays {
         arrow.quaternion.setFromUnitVectors(v3(0, 1, 0), dir);
         arrow.userData.setLength(length);
         arrow.userData.material.opacity = 0.9;
+      }
+      // The pads under the elbows: the arrow ends where the elbow meets the pad.
+      if (m.pads) {
+        const most = Math.max(1, m.pads.me.length(), m.pads.opp.length());
+        [[rig, m.pads.me], [m.oppRig, m.pads.opp]].forEach(([r, R], i) => {
+          const arrow = this.pads[i];
+          arrow.visible = this.visible && R.length() > 1;
+          if (!arrow.visible) return;
+          const len = 0.25 + (0.6 * R.length()) / most;
+          d.copy(R).normalize();
+          r.forearm.getWorldPosition(a);
+          a.y -= ELBOW_DROP;
+          arrow.position.copy(a).addScaledVector(d, -len);
+          arrow.quaternion.setFromUnitVectors(v3(0, 1, 0), d);
+          arrow.userData.setLength(len);
+          arrow.userData.material.opacity = 0.8;
+        });
       }
       for (const lbl of [this.labels.joint, this.labels.danger]) hide(lbl);
       if (this.visible) {

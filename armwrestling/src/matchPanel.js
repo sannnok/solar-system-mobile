@@ -180,7 +180,11 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       if (result.grip.straps) parts.push(`ремень ${kgOf(z.strap)}`);
       else parts.push(`твои пальцы ${kgOf(z.me)}`, `его пальцы ${kgOf(z.opp)}`);
       parts.push(`большие пальцы ${kgOf(z.thumbs)}`);
-      el.zones.textContent = `Где держится хват: ${parts.join(' · ')}.`;
+      // The pads: how hard each elbow is pressed in (the athlete leans on it to spare the shoulder and trunk).
+      const pads = result.pads;
+      el.zones.textContent =
+        `Где держится хват: ${parts.join(' · ')}. ` +
+        `Локоть давит в подушку: ты ${kgOf(Math.max(0, pads.me.y))}, соперник ${kgOf(Math.max(0, pads.opp.y))}.`;
     },
 
     /**

@@ -23,8 +23,20 @@ UI text is in Russian, and so is the conversation with the user.
 - No build step: ES modules, an import map, and three.js r180 vendored in `vendor/three`.
 - `render/rig.js` is authored mirrored. Its parent group has `scale.x = -1`, which
   makes it a right arm. Muscles and overlays are computed in world space.
+  - Chain: root → `body` (the shoulder centre; translates only) → `torso` (leans
+    about the hips, for looks and 'T' muscle points) and `upper` (shoulder:
+    `sflex` raises the elbow, `hadd` carries it medially, then `ir`).
+  - The elbow is pinned on its pad: without `bx/by/bz` (metres) in the pose,
+    the body goes wherever keeps the elbow there. Statics needs them spelled
+    out (`withBody`), so a shoulder turn with the body held moves the elbow.
 - `data/mechanics.js` uses virtual work: `Q = F·∂P/∂q` by finite differences. The
   hand's angular velocity comes from spoke velocities, which is safe under the mirror.
+  - Coordinates: `JOINTS` (arm) + `sflex, hadd` + `bx, by, bz` (the trunk holding
+    the shoulder; in metres, so their generalised force is in newtons).
+  - `padLinks`: the pad force R at the elbow (R_y ≥ 0, friction pyramid, μ = 0.5)
+    is chosen by an LP (`data/lp.js`) to minimise the max share of the shoulder
+    and trunk links, then their sum. The arm joints don't move the elbow, so the
+    pad doesn't change them. Used by the match and the exercise weak panel.
 - `data/match.js`. The opponent is the same rig turned 180° about the vertical,
   not mirrored.
   - The grip is a lock: the hands meet web to web (thumb crotch on thumb
@@ -45,7 +57,9 @@ UI text is in Russian, and so is the conversation with the user.
   slider drags, and precomputes it per break keyframe.
 - Muscle points can sit on phalanges: frame `'Dd.p'` (digit d, phalanx p; 4 is
   the thumb, whose phalanx 0 is its metacarpal).
-- `strength.js` holds the action maxima. Grip is an action in kg, not N·m.
+- `strength.js` holds the action maxima. Grip is an action in kg, not N·m. The
+  trunk actions (`body*`, group 'body') are newtons and rough estimates.
+- Techniques: hook, top, side, press (shoulder up over the hand and behind it).
 
 ## Rules learned the hard way
 
@@ -57,10 +71,19 @@ UI text is in Russian, and so is the conversation with the user.
 
 ## What the model says, and what is open
 
-- Hook beats top by about 12% at equal maxima, because the top's radial deviation
-  limits it. Against a toproller profile, top wins by about 30%. These numbers
-  moved a lot as the grip geometry improved (+6% → +45% → +12%), so be careful
-  with any change to `PROFILE`, `WEB` or `BEAR` in match.js.
+- Hook beats top by about 10% at equal maxima, because the top's radial deviation
+  limits it. Against a toproller profile, top wins by about 31%. These numbers
+  moved a lot as the grip geometry improved (+6% → +45% → +12% → +10% with the
+  shoulder free in the lock), so be careful with any change to `PROFILE`, `WEB`
+  or `BEAR` in match.js.
+- The pad halves the shoulder and trunk load on average, and its friction is
+  almost always used to the limit, so μ matters and is unmeasured.
+- Hook vs hook: of a 17 kg pull towards the opponent, the trunk holds 12 kg and
+  pad friction 5 kg. With arms 3× typical on a typical trunk, the trunk is at ~90%.
+- The press from a neutral lock loses to every technique (forearm rotation or
+  wrist first); the triceps loads ~30% with the shoulder over the hand.
+- Shoulder and trunk did not resolve the deep-grip disagreement: at typical
+  maxima they are never the weak link.
 - Height is worth 15–30% per cm.
 - Hook against hook is held by the palms; top against top by fingers and thumbs;
   the top roll loads the hooker's fingers about three times as hard.
@@ -69,7 +92,8 @@ UI text is in Russian, and so is the conversation with the user.
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a
-  quarter of the grip) and the contact width are estimates.
+  quarter of the grip), the contact width, pad friction and the trunk maxima are
+  estimates. Legs and the peg hand are folded into one trunk link.
 
 ## Next, as agreed with the user
 

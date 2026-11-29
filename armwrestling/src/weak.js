@@ -21,8 +21,9 @@ export function createWeakPanel({ actions, typical, on }) {
     source: $('weak-source'),
   };
 
-  // One row per joint, reused between updates.
-  const rows = Array.from({ length: 5 }, () => {
+  // The most loaded links, one row each, reused between updates.
+  const ROWS = 6;
+  const rows = Array.from({ length: ROWS }, () => {
     const li = document.createElement('li');
     li.className = 'weak__row';
     li.innerHTML = '<span class="weak__name"></span><span class="weak__val"></span><span class="weak__bar"><i></i></span>';
@@ -30,9 +31,18 @@ export function createWeakPanel({ actions, typical, on }) {
     return li;
   });
 
-  // Own-maximum inputs, one per action.
+  // Own-maximum inputs, one per action, the shoulder's and the trunk's under their own headings.
+  const GROUPS = { shoulder: 'Плечо', body: 'Корпус — удержание плеча, Н' };
+  let group = null;
   const inputs = new Map(
     actions.map((a) => {
+      if (a.group && a.group !== group) {
+        group = a.group;
+        const head = document.createElement('p');
+        head.className = 'weak__group';
+        head.textContent = GROUPS[group];
+        el.fields.append(head);
+      }
       const label = document.createElement('label');
       label.className = 'weak__field';
       label.innerHTML = '<span></span><input type="number" inputmode="decimal" min="1" max="500" step="0.5" /><small></small>';
@@ -96,13 +106,15 @@ export function createWeakPanel({ actions, typical, on }) {
           ? `Не держится: ${top.action.name.toLowerCase()} — ${Math.round(top.share * 100)}% от максимума`
           : `Сейчас решает: ${top.action.name.toLowerCase()} — ${Math.round(top.share * 100)}% от максимума`;
       el.verdict.classList.toggle('is-over', top.share >= 1);
-      demands.forEach((d, i) => {
-        const li = rows[i];
+      rows.forEach((li, i) => {
+        const d = demands[i];
+        li.hidden = !d;
+        if (!d) return;
         const pct = Math.round(d.share * 100);
         li.classList.toggle('is-top', i === 0);
         li.classList.toggle('is-over', d.share >= 1);
         li.querySelector('.weak__name').textContent = d.action.name;
-        li.querySelector('.weak__val').textContent = `${fmt(d.torque)} из ${fmt(d.max)} Н·м · ${pct}%`;
+        li.querySelector('.weak__val').textContent = `${fmt(d.torque)} из ${fmt(d.max)} ${d.action.unit ?? 'Н·м'} · ${pct}%`;
         li.querySelector('i').style.width = `${Math.min(pct, 100)}%`;
       });
     },

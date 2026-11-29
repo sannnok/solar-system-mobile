@@ -216,6 +216,87 @@ expect(
   `пальцы крюка ${kgf(zonesMixed.me)}, верха ${kgf(zonesMixed.opp)}`,
 );
 
+
+// ── shoulder and trunk: each elbow on its pad (armwrestling/src/data/mechanics.js, padLinks) ──
+const { PADDED, PAD_FRICTION } = await import('../armwrestling/src/data/mechanics.js');
+const { bodyOffset } = await import('../armwrestling/src/render/rig.js');
+console.log('\nПлечо, корпус и подушка');
+const versus = (me, opp, extra = {}) =>
+  solver.solve({ me, opp, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(me, opp) }, capsMe: TYPICAL, capsOpp: TYPICAL, ...extra });
+const trunkPerN = (r) => Math.max(...r.me.filter((d) => PADDED.includes(d.joint)).map((d) => d.share)) / r.newtons;
+let padOk = true;
+let worstRatio = 0;
+let sumRatio = 0;
+let pairs = 0;
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    const r = versus(a.id, b.id);
+    for (const R of [r.pads.me, r.pads.opp]) {
+      if (R.y < -1e-6 || Math.hypot(R.x, R.z) > PAD_FRICTION * R.y * 1.001 + 1e-6) padOk = false;
+    }
+    const ratio = trunkPerN(r) / trunkPerN(versus(a.id, b.id, { pad: false }));
+    worstRatio = Math.max(worstRatio, ratio);
+    sumRatio += ratio;
+    pairs++;
+  }
+}
+expect(padOk, 'Подушка только толкает локоть вверх и держит его трением, не больше чем позволяет трение', `μ = ${PAD_FRICTION}`);
+expect(
+  worstRatio < 1 && sumRatio / pairs < 0.7,
+  'Подушка разгружает плечо и корпус: опираясь на локоть, борец снимает с них часть нагрузки',
+  `самое нагруженное звено плеча и корпуса легче в ${(pairs / sumRatio).toFixed(1)} раза в среднем, хуже всего — в ${(1 / worstRatio).toFixed(2)} раза`,
+);
+const hh = versus('hook', 'hook');
+const forward = hh.wrench.F.z * hh.newtons; // the pull dragging my hand towards him, N
+const back = hh.me.find((d) => d.joint === 'bz');
+expect(
+  back.action.id === 'bodyBack' && hh.pads.me.z < 0 && back.torque < forward,
+  'Крюк против крюка: тягу к сопернику держат корпус (назад) и трение локтя о подушку',
+  `тянут вперёд с ${kgf(forward)}, корпус держит ${kgf(back.torque)}, подушка ${kgf(-hh.pads.me.z)}`,
+);
+// Strong arms on an ordinary trunk: the trunk becomes the limit.
+const ARMS3 = Object.fromEntries(Object.entries(TYPICAL).map(([k, v]) => [k, /^body/.test(k) ? v : v * 3]));
+const trunkShare = (r) => Math.max(...r.me.filter((d) => /^body/.test(d.action.id)).map((d) => d.share));
+const strongHH = solver.solve({ me: 'hook', opp: 'hook', grip: { ...DEFAULT_GRIP, rotation: naturalRotation('hook', 'hook') }, capsMe: ARMS3, capsOpp: ARMS3 });
+expect(
+  trunkShare(hh) < 0.5 && trunkShare(strongHH) > 0.85,
+  'Чем сильнее руки, тем больше решает корпус: с руками втрое сильнее при обычном корпусе он у предела',
+  `корпус ${pct(trunkShare(hh))} при обычных руках → ${pct(trunkShare(strongHH))}`,
+);
+// The press: shoulder up over the hand and behind it, the triceps pushes.
+const pressSide = versus('press', 'side');
+const ext = pressSide.me.find((d) => d.joint === 'elbow');
+const lift = bodyOffset(pressSide.poses.meRad).by * 100;
+expect(
+  ext.action.id === 'elbowExt' && ext.share > 0.2 && lift > 3,
+  'Пресс: плечо поднято над кистью, работает трицепс',
+  `плечо выше на ${lift.toFixed(0)} см, разгибание локтя ${pct(ext.share)}`,
+);
+const pressMargins = ['hook', 'top', 'side'].map((t) => versus('press', t).margin);
+expect(
+  pressMargins.every((m) => m < 0),
+  'Пресс из нейтрального замка проигрывает: сначала нужно забрать кисть',
+  `против крюка ${pct(pressMargins[0])}, верха ${pct(pressMargins[1])}, бокового ${pct(pressMargins[2])}`,
+);
+// The trunk gives way: the loser's shoulder is dragged, the elbows stay on their pads, the hands stay locked.
+const WEAK_TRUNK = Object.fromEntries(Object.entries(ARMS3).map(([k, v]) => [k, /^body/.test(k) ? v * 0.7 : v]));
+const trunkLoss = solver.solve({ me: 'hook', opp: 'hook', grip: { ...DEFAULT_GRIP, rotation: naturalRotation('hook', 'hook') }, capsMe: ARMS3, capsOpp: WEAK_TRUNK });
+const fall = solver.breakdown(trunkLoss);
+const whereAt = (side, pose) => {
+  side.rig.update(pose);
+  return [side.rig.body.getWorldPosition(new THREE.Vector3()), side.rig.forearm.getWorldPosition(new THREE.Vector3())];
+};
+const [shoulder0, elbow0] = whereAt(solver.opp, trunkLoss.poses.oppRad);
+const [shoulder1, elbow1] = whereAt(solver.opp, fall.frames.at(-1).opp);
+const towardMe = shoulder0.z - shoulder1.z; // the opponent faces −z: dragged forward is towards me
+solver.me.rig.update(fall.frames.at(-1).me);
+const lockGap = solver.me.rig.hand.localToWorld(trunkLoss.at.me.clone()).distanceTo(solver.opp.rig.hand.localToWorld(trunkLoss.at.opp.clone()));
+expect(
+  fall.loser === 'opp' && /^body/.test(fall.link.action.id) && towardMe > 0.4 && elbow1.distanceTo(elbow0) < 0.01 && lockGap < 0.1,
+  'Срыв корпуса: плечо проигравшего утаскивает вперёд, локти на подушках, руки в замке',
+  `«${fall.link.action.name.toLowerCase()}», плечо уехало на ${(towardMe * 10).toFixed(0)} см`,
+);
+
 // ── the clasp: fingers wrap the other hand, thumbs lock (armwrestling/src/render/grasp.js) ──
 const { graspEachOther, interpenetration } = await import('../armwrestling/src/render/grasp.js');
 const { PAD_DISTANCE } = await import('../armwrestling/src/data/match.js');

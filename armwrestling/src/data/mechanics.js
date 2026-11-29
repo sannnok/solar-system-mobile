@@ -9,13 +9,27 @@
  * so for a force in newtons the torque in N·m is Q × 0.1 × F.
  *
  * Use a probe rig (new Rig({ probe: true })): it is posed many times per call.
+ *
+ * Coordinates: the arm's joints (JOINTS), the shoulder's swing (flexion and
+ * horizontal adduction) and where the body holds the shoulder (bx, by, bz,
+ * metres — so their generalised force comes out in newtons). The elbow sits on
+ * its pad: the arm's joints never move it, the shoulder and the body do, and
+ * the pad pushes back there (padLinks).
  */
 
 import * as THREE from 'three';
-import { HANDLE } from '../render/rig.js';
+import { HANDLE, withBody } from '../render/rig.js';
+import { linprog } from './lp.js';
 import { ACTIONS } from './strength.js';
 
 export const JOINTS = ['pron', 'flex', 'dev', 'elbow', 'ir'];
+export const SHOULDER_COORDS = ['sflex', 'hadd'];
+export const BODY_COORDS = ['bx', 'by', 'bz'];
+/** Coordinates that move the elbow on its pad. */
+export const PADDED = [...SHOULDER_COORDS, ...BODY_COORDS];
+export const COORDS = [...JOINTS, ...PADDED];
+/** Elbow on the pad, skin on vinyl: an estimate, not a measurement. */
+export const PAD_FRICTION = 0.5;
 const EPS = 1e-3;
 const DM = 0.1;
 const _p = new THREE.Vector3();
@@ -34,14 +48,15 @@ export function resistanceDirection(rig, resist, target = new THREE.Vector3()) {
   return target.set(...resist.dir).normalize();
 }
 
-/** Generalised force on every joint of a unit force with fixed `direction` at hand-local `point`. */
+/** Generalised force on every coordinate of a unit force with fixed `direction` at hand-local `point`. */
 export function virtualWork(rig, pose, point, direction) {
+  pose = withBody(pose);
   const at = (p) => {
     rig.update(p);
     return rig.hand.localToWorld(point.clone());
   };
   const out = {};
-  for (const q of JOINTS) {
+  for (const q of COORDS) {
     const dP = at({ ...pose, [q]: pose[q] + EPS }).sub(at({ ...pose, [q]: pose[q] - EPS })).divideScalar(2 * EPS);
     out[q] = direction.dot(dP);
   }
@@ -62,8 +77,8 @@ export function resistanceLoads(rig, pose, resist) {
  * torque, and that torque as a share of the athlete's maximum for that
  * action. Sorted, weakest link first.
  */
-export function demandsFromTorques(torques, capacities) {
-  return JOINTS.map((joint) => {
+export function demandsFromTorques(torques, capacities, joints = JOINTS) {
+  return joints.map((joint) => {
     const sign = torques[joint] < 0 ? 1 : -1; // pulled towards −q → hold with +q
     const action = ACTIONS.find((a) => a.joint === joint && a.sign === sign);
     const torque = Math.abs(torques[joint]);
@@ -72,11 +87,95 @@ export function demandsFromTorques(torques, capacities) {
   }).sort((a, b) => b.share - a.share);
 }
 
-/** What it takes to hold a pose against a resistance of `newtons`. */
+/** What it takes to hold a pose against a resistance of `newtons`: arm, shoulder and trunk, the elbow on its pad. */
 export function jointDemands(rig, pose, resist, newtons, capacities) {
   const Q = resistanceLoads(rig, pose, resist);
-  const torques = Object.fromEntries(JOINTS.map((q) => [q, Q[q] * DM * newtons]));
-  return demandsFromTorques(torques, capacities);
+  const torques = Object.fromEntries(COORDS.map((q) => [q, Q[q] * DM * newtons]));
+  const { demands } = padLinks(torques, elbowMotion(rig, pose), capacities);
+  return [...demandsFromTorques(torques, capacities), ...demands].sort((a, b) => b.share - a.share);
+}
+
+/** How the elbow moves per unit of each coordinate that moves it (world, rig units). */
+export function elbowMotion(rig, pose) {
+  pose = withBody(pose);
+  const at = (p) => {
+    rig.update(p);
+    return rig.forearm.getWorldPosition(new THREE.Vector3());
+  };
+  const out = {};
+  for (const q of PADDED) out[q] = at({ ...pose, [q]: pose[q] + EPS }).sub(at({ ...pose, [q]: pose[q] - EPS })).divideScalar(2 * EPS);
+  rig.update(pose);
+  return out;
+}
+
+const UP = new THREE.Vector3(0, 1, 0);
+const action = (joint, sign) => ACTIONS.find((a) => a.joint === joint && a.sign === sign);
+
+/**
+ * The shoulder and the trunk, with the elbow on its pad.
+ *
+ * `pulls` are the generalised forces of the load on every coordinate
+ * (wrenchTorques or virtualWork, signed: + pulls towards +q). The pad pushes
+ * the elbow with a force R — up, and sideways only as far as friction lets it
+ * (|R_flat| ≤ μ·R_up) — which adds R·∂elbow/∂q to every coordinate that moves
+ * the elbow. The arm's own joints do not move it, so they do not feel the pad.
+ *
+ * How hard the elbow leans on the pad is the athlete's choice, and it is not
+ * determined by statics: the arm and the trunk close a loop through the
+ * table. The athlete picks R so that the most loaded of these links is as
+ * light as it can be — the same weakest-link rule as everywhere else — and
+ * among those choices, the one that loads the rest least. A small linear
+ * programme. `pad: false` takes the pad away (R = 0), to compare.
+ *
+ * Returns R (newtons, world, for the load given) and the demands, unsorted.
+ */
+export function padLinks(pulls, elbow, capacities, { friction = PAD_FRICTION, pad = true } = {}) {
+  const cap = (q, sign) => {
+    const a = action(q, sign);
+    return capacities[a.id] ?? a.typical;
+  };
+  let R = new THREE.Vector3();
+  if (pad) {
+    // x = [Rx⁺, Rx⁻, Ry, Rz⁺, Rz⁻, t, u per coordinate]; R in world, Ry ≥ 0 is the pad's push.
+    const n = 6 + PADDED.length;
+    const A = [];
+    const b = [];
+    PADDED.forEach((q, k) => {
+      const e = elbow[q].clone().multiplyScalar(DM);
+      const r = [e.x, -e.x, e.y, e.z, -e.z];
+      for (const [sign, capHold] of [[1, cap(q, -1)], [-1, cap(q, 1)]]) {
+        // sign·(pull + e·R) ≤ cap·t, and the same with this coordinate's own u.
+        for (const col of [5, 6 + k]) {
+          const row = new Array(n).fill(0);
+          r.forEach((v, i) => (row[i] = sign * v));
+          row[col] = -capHold;
+          A.push(row);
+          b.push(-sign * pulls[q]);
+        }
+      }
+    });
+    // Friction pyramid, inscribed in the cone: eight faces.
+    const mu = friction * Math.cos(Math.PI / 8);
+    for (let k = 0; k < 8; k++) {
+      const c = Math.cos((k * Math.PI) / 4);
+      const s = Math.sin((k * Math.PI) / 4);
+      const row = new Array(n).fill(0);
+      row[0] = c;
+      row[1] = -c;
+      row[2] = -mu;
+      row[3] = s;
+      row[4] = -s;
+      A.push(row);
+      b.push(0);
+    }
+    const c = new Array(n).fill(0);
+    c[5] = 1;
+    for (let k = 0; k < PADDED.length; k++) c[6 + k] = 1e-4;
+    const x = linprog(c, A, b);
+    if (x) R = new THREE.Vector3(x[0] - x[1], x[2], x[3] - x[4]);
+  }
+  const loaded = Object.fromEntries(PADDED.map((q) => [q, pulls[q] + DM * elbow[q].dot(R)]));
+  return { R, demands: demandsFromTorques(loaded, capacities, PADDED), up: R.dot(UP) };
 }
 
 // ── wrenches: force and torque through a grip ───────────────────────────────
@@ -93,6 +192,7 @@ const WORLD_AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new 
  * where turning an axis vector would flip its sense.
  */
 export function handMotion(rig, pose, point) {
+  pose = withBody(pose);
   rig.update(pose);
   const centre = rig.hand.localToWorld(point.clone());
   const locals = [point.clone(), ...WORLD_AXES.map((a) => rig.hand.worldToLocal(centre.clone().addScaledVector(a, SPOKE)))];
@@ -101,7 +201,7 @@ export function handMotion(rig, pose, point) {
     return locals.map((l) => rig.hand.localToWorld(l.clone()));
   };
   const out = {};
-  for (const q of JOINTS) {
+  for (const q of COORDS) {
     const plus = positions({ ...pose, [q]: pose[q] + EPS });
     const minus = positions({ ...pose, [q]: pose[q] - EPS });
     const v = plus.map((p, i) => p.sub(minus[i]).divideScalar(2 * EPS));
@@ -119,5 +219,5 @@ export function handMotion(rig, pose, point) {
  * towards +q.
  */
 export function wrenchTorques(motion, F, M) {
-  return Object.fromEntries(JOINTS.map((q) => [q, DM * F.dot(motion[q].v) + M.dot(motion[q].w)]));
+  return Object.fromEntries(Object.keys(motion).map((q) => [q, DM * F.dot(motion[q].v) + M.dot(motion[q].w)]));
 }

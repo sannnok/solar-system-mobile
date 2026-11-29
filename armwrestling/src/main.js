@@ -283,7 +283,7 @@ function solveMatch(sweeps = false) {
   m.oppActs = activationsFromDemands(result.opp, result.poses.opp, LEVERAGE, { thumb: result.zones.thumbShare.opp });
   muscles.update(state.acts);
   oppMuscles.update(m.oppActs);
-  overlays.setMatch({ contact: result.contact.clone(), fMe: result.efforts.me.F, fOpp: result.efforts.opp.F, oppRig });
+  overlays.setMatch({ contact: result.contact.clone(), fMe: result.efforts.me.F, fOpp: result.efforts.opp.F, oppRig, pads: result.pads });
   showZones();
   matchPanel.render(result);
   if (sweeps) scheduleSweeps();
