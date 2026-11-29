@@ -176,7 +176,9 @@ const table = (rows, y) => {
 /** Hand-local points where the two hands meet, web to web, for each athlete. */
 export function gripPoints(grip) {
   const base = grip.straps ? STRAP_Y : DEPTH_Y[0] + (DEPTH_Y[1] - DEPTH_Y[0]) * grip.depth;
-  const shift = 0.1 * grip.height; // cm → dm
+  // One hand `height` cm above the other moves the meeting point half of that
+  // along each hand, one towards the wrist and the other towards the fingers.
+  const shift = 0.05 * grip.height; // cm → dm, half each
   const clamp = (y) => THREE.MathUtils.clamp(y, Y_RANGE[0], Y_RANGE[1]);
   const yMe = clamp(base - shift);
   const yOpp = clamp(base + shift);
@@ -533,8 +535,12 @@ export class MatchSolver {
       zones,
       // The pad's push on each elbow at that force, newtons (world).
       pads: { me: padMe.R.clone().multiplyScalar(s), opp: padOpp.R.clone().multiplyScalar(s) },
+      // s scales the contested wrench W, whose force part is shorter than a unit
+      // where the two intents do not oppose fully; the hands press on each other
+      // with s·|W.F|, and that is the force a match breaks at.
       newtons: s,
-      kg: s / G,
+      contactN: s * W.F.length(),
+      kg: (s * W.F.length()) / G,
       sMe,
       sOpp,
       margin,

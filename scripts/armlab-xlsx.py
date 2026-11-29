@@ -101,6 +101,7 @@ def main(folder, target):
         ("Техники — позы, направления усилия и кручение крюка, верха, бокового и пресса.", BASE),
         ("Геометрия хвата — таблицы: где встречаются кисти, центр давления, доля силы пальцев, ширина контакта.", BASE),
         ("Схватки — около 5000 сценариев: техники × сила соперника × уровень × глубина × высота × ремни × поворот замка.", BASE),
+        ("    margin — при равной доле намерений в направлении нагрузки (гипотеза); margin_split40/60 — при 40/60, это вилка исхода.", BASE),
         ("    Позы обоих, оспариваемая сила, зоны хвата, подушки под локтями, нагрузка и доля максимума по каждому звену у обоих, итог.", BASE),
         ("Чего не хватает — какие звенья и на сколько поднять, чтобы выиграть (+3%), в кг теста.", BASE),
         ("Упражнения — каждое упражнение по фазам повтора при 10 кг: позы, нагрузки на звенья, подушка.", BASE),
@@ -143,19 +144,19 @@ def main(folder, target):
 
     # The match grid, with two checks recomputed by the sheet.
     h, rows = read(folder, "matches")
-    pct = {c: "0.0%" for c in h if c in ("margin",)}
+    pct = {c: "0.0%" for c in h if c.startswith("margin")}
     pct.update({c: "0%" for c in h if "_share_" in c or c.startswith("thumb_share")})
-    ws = sheet(wb, "Схватки", h + ["margin_check", "force_kg_check"], [row + ["", ""] for row in rows], formats=pct, freeze="D2")
+    ws = sheet(wb, "Схватки", h + ["margin_check", "contact_kg_check"], [row + ["", ""] for row in rows], formats=pct, freeze="D2")
     col = {name: get_column_letter(i + 1) for i, name in enumerate(h)}
     mc, kc = get_column_letter(len(h) + 1), get_column_letter(len(h) + 2)
     for r in range(2, ws.max_row + 1):
         ws[f"{mc}{r}"] = f"={col['limit_me_N']}{r}/{col['limit_opp_N']}{r}-1"
-        ws[f"{kc}{r}"] = f"={col['force_N']}{r}/9.81"
+        ws[f"{kc}{r}"] = f"={col['contact_N']}{r}/9.81"
         ws[f"{mc}{r}"].number_format = "0.0%"
         ws[f"{kc}{r}"].number_format = "0.00"
         ws[f"{mc}{r}"].font = ws[f"{kc}{r}"].font = BASE
     ws[f"{mc}1"].comment = Comment("Проверка: предел у тебя / предел у соперника − 1 = margin.", "ArmLab")
-    ws[f"{kc}1"].comment = Comment("Проверка: сила срыва в кг = Н / 9,81.", "ArmLab")
+    ws[f"{kc}1"].comment = Comment("Проверка: сила контакта в кг = Н / 9,81.", "ArmLab")
 
     # Needs: the gain and the test's kilograms are formulas over the row and the maxima sheet.
     h, rows = read(folder, "needs")

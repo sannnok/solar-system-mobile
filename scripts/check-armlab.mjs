@@ -160,14 +160,20 @@ expect(
   'Два крюка крутят замок в одну сторону: оспариваемое кручение гасится, крюк и верх — крутят друг против друга',
   `${twist(hookHook).toFixed(0)} против ${twist(hookTop).toFixed(0)} мН·м на ньютон; ротация предплечья ${pct(share(hookHook.me, 'pron'))} против ${pct(share(hookTop.me, 'pron'))}`,
 );
+const { gripPoints } = await import('../armwrestling/src/data/match.js');
+const level = gripPoints({ ...DEFAULT_GRIP, height: 0 });
+const raised = gripPoints({ ...DEFAULT_GRIP, height: 2 });
+const along = (raised.opp.y - level.opp.y - (raised.me.y - level.me.y)) * 10; // cm, one hand against the other
+expect(Math.abs(along - 2) < 1e-9, 'Кисть на 2 см выше: точка встречи сдвигается на 2 см одной кисти относительно другой, по 1 см на каждой', `${along.toFixed(2)} см`);
 const high = match('top', 'top', { height: 1.5 }).margin;
 const low = match('top', 'top', { height: -1.5 }).margin;
 expect(high > 0.1 && low < -0.1, 'Чья кисть выше, тот в выигрыше', `выше ты ${pct(high)}, выше соперник ${pct(low)}`);
-const shallow = match('top', 'top', { depth: 0.1, height: 2 }, STRONG);
-const deep = match('top', 'top', { depth: 0.9, height: 2 }, STRONG);
+// A real 3 cm between the hands, on the fingers (the grip opens from about 2.5 cm).
+const shallow = match('top', 'top', { depth: 0, height: 3 }, STRONG);
+const deep = match('top', 'top', { depth: 0.9, height: 3 }, STRONG);
 expect(
   shallow.opp[0].joint === 'grip',
-  'Мелкий хват, сильные руки: у нижней кисти раскрывается хват',
+  'Хват на пальцах, сильные руки, нижняя кисть на 3 см ниже: у неё раскрывается хват',
   `первым сдаётся «${shallow.opp[0].action.name.toLowerCase()}»`,
 );
 expect(
@@ -175,7 +181,7 @@ expect(
   'Глубокий хват держит пальцы нижней кисти',
   `хват ${pct(share(shallow.opp, 'grip'))} на мелком → ${pct(share(deep.opp, 'grip'))} на глубоком`,
 );
-const strapped = match('top', 'top', { depth: 0.1, height: 2, straps: true }, STRONG);
+const strapped = match('top', 'top', { depth: 0, height: 3, straps: true }, STRONG);
 expect(!strapped.opp.some((d) => d.joint === 'grip'), 'Ремни снимают нагрузку с пальцев');
 let worstGap = 0;
 for (const a of TECHNIQUES) {
@@ -297,6 +303,89 @@ expect(
   `«${fall.link.action.name.toLowerCase()}», плечо уехало на ${(towardMe * 10).toFixed(0)} см`,
 );
 
+
+
+// ── equilibrium checked a second way: Newton–Euler on each arm against virtual work ──
+// Virtual work gives each coordinate's load from finite differences of the hand's motion.
+// Here the same loads come from moments about each joint's centre, with the joint's rotation
+// read off the hand's world rotation matrix: τ_q = ω_q · (M + r × F), plus the pad's force for the
+// coordinates that move the elbow, and the trunk's from F + R along the body's axes.
+console.log('\nРавновесие (Ньютон–Эйлер)');
+const { withBody, RADIAL_HEAD } = await import('../armwrestling/src/render/rig.js');
+const omegaOf = (rig, pose, q, eps = 1e-4) => {
+  const rot = (p) => {
+    rig.update(p);
+    return new THREE.Matrix3().setFromMatrix4(rig.hand.matrixWorld);
+  };
+  const C = rot({ ...pose, [q]: pose[q] + eps }).multiply(rot({ ...pose, [q]: pose[q] - eps }).transpose());
+  const e = C.elements; // column-major
+  const at = (row, col) => e[col * 3 + row];
+  rig.update(pose);
+  return new THREE.Vector3(at(2, 1) - at(1, 2), at(0, 2) - at(2, 0), at(1, 0) - at(0, 1)).divideScalar(4 * eps);
+};
+const CENTRE = { pron: 'radial', flex: 'wrist', dev: 'wrist', elbow: 'elbow', ir: 'shoulder', sflex: 'shoulder', hadd: 'shoulder' };
+let worstNE = 0;
+let worstTrunk = 0;
+let checked = 0;
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    for (const grip of [{}, { depth: 0.1, height: 2 }, { depth: 0.9, height: -2, straps: true }]) {
+      const res = match(a.id, b.id, grip);
+      for (const [side, sign] of [['me', 1], ['opp', -1]]) {
+        const rig = solver[side].rig;
+        solver.opp.outer.position.copy(res.offset);
+        solver.opp.outer.updateMatrixWorld(true);
+        const pose = withBody(res.poses[`${side}Rad`]);
+        rig.update(pose);
+        const F = res.wrench.F.clone().multiplyScalar(sign * res.newtons);
+        const Mo = res.wrench.M.clone().multiplyScalar(sign * res.newtons);
+        const R = res.pads[side];
+        const points = {
+          radial: rig.forearm.localToWorld(RADIAL_HEAD.clone()),
+          wrist: rig.hand.getWorldPosition(new THREE.Vector3()),
+          elbow: rig.forearm.getWorldPosition(new THREE.Vector3()),
+          shoulder: rig.upper.getWorldPosition(new THREE.Vector3()),
+        };
+        const elbowAt = points.elbow.clone();
+        const pull = (q) => {
+          const d = res[side].find((x) => x.joint === q);
+          return d ? -d.action.sign * d.torque : 0;
+        };
+        const scale = Math.max(1, ...res[side].map((d) => (d.joint === 'grip' ? 0 : d.torque)));
+        for (const [q, c] of Object.entries(CENTRE)) {
+          const C = points[c];
+          const moment = Mo.clone().add(res.contact.clone().sub(C).multiplyScalar(0.1).cross(F));
+          if (q === 'ir' || q === 'sflex' || q === 'hadd') moment.add(elbowAt.clone().sub(C).multiplyScalar(0.1).cross(R));
+          const tau = omegaOf(rig, pose, q).dot(moment);
+          worstNE = Math.max(worstNE, Math.abs(tau - pull(q)) / scale);
+        }
+        // The trunk holds the shoulder against everything on the arm: hand and pad together.
+        for (const [k, axis] of [['bx', [1, 0, 0]], ['by', [0, 1, 0]], ['bz', [0, 0, 1]]]) {
+          const e = new THREE.Vector3(...axis).transformDirection(rig.root.matrixWorld);
+          worstTrunk = Math.max(worstTrunk, Math.abs(F.clone().add(R).dot(e) - pull(k)) / scale);
+        }
+        checked++;
+      }
+    }
+  }
+}
+expect(
+  worstNE < 1e-3 && worstTrunk < 1e-3,
+  'Моменты в суставах по виртуальной работе совпадают с моментами сил относительно центров суставов, а корпус держит сумму сил кисти и подушки',
+  `${checked} рук, расхождение до ${(Math.max(worstNE, worstTrunk) * 100).toExponential(1)}% от самого нагруженного звена`,
+);
+// The contested direction: swapping sides and the split together gives the inverse outcome.
+let worstSplit = 0;
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    for (const split of [0.4, 0.6]) {
+      const ab = solver.solve({ me: a.id, opp: b.id, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(a.id, b.id) }, capsMe: TYPICAL, capsOpp: TYPICAL, split });
+      const ba = solver.solve({ me: b.id, opp: a.id, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(a.id, b.id) }, capsMe: TYPICAL, capsOpp: TYPICAL, split: 1 - split });
+      worstSplit = Math.max(worstSplit, Math.abs((1 + ab.margin) * (1 + ba.margin) - 1));
+    }
+  }
+}
+expect(worstSplit < 0.02, 'Доля намерений в направлении (40/60): при обмене сторонами исход обратный', `до ${(worstSplit * 100).toFixed(1)}%`);
 
 // ── from the gym to the model (armwrestling/src/data/tests.js), and what it takes to win ──
 const T = await import('../armwrestling/src/data/tests.js');

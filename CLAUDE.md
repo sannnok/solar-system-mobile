@@ -76,6 +76,9 @@ UI text is in Russian, and so is the conversation with the user.
 
 ## Rules learned the hard way
 
+- Sort every finding into one of three: a confirmed implementation error, a
+  justified remark (maths or biomechanics), or a hypothesis only an experiment
+  can settle. Never present the third as the first.
 - Do not tune coefficients towards the answer practitioners expect. Report the
   disagreement and propose calibration instead.
 - Every new physical claim gets an invariant in `scripts/check-armlab.mjs`.
@@ -104,11 +107,16 @@ UI text is in Russian, and so is the conversation with the user.
   wrist first); the triceps loads ~30% with the shoulder over the hand.
 - Shoulder and trunk did not resolve the deep-grip disagreement: at typical
   maxima they are never the weak link.
-- Height is worth 15–30% per cm.
+- Height is worth 8–15% per cm (it was reported as 15–30% while the code shifted
+  each hand by the full height instead of half).
+- The verdict rests on the contested direction W = split·E_opp − (1−split)·E_me
+  with split 0.5. At 0.4/0.6 the verdict moves in three of six technique pairs
+  (top/side −7…+25%); hook/top is stable. The panel shows this range.
+- The force in the verdict is the contact force s·|W.F|; `newtons` is the scale s.
 - Hook against hook is held by the palms; top against top by fingers and thumbs;
   the top roll loads the hooker's fingers about three times as hard.
-- The grip slips only with strong arms on a shallow grip: for the lower hand, and
-  for the hooker against a top roll.
+- The grip slips only with strong arms on a grip on the fingers: for the lower hand
+  once it is ≥ 2.5 cm lower, and for the hooker against a top roll.
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a

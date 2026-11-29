@@ -908,6 +908,17 @@ button {
   align-self: center;
 }
 
+.match__range {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.match__range.is-open {
+  color: #f2b45a;
+}
+
 .match__need-text {
   margin: 4px 0 0;
   font-size: 12px;

@@ -54,6 +54,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
     opp: $('m-links-opp'),
     zones: $('m-zones'),
     need: $('m-need'),
+    range: $('m-range'),
     profile: $('m-profile'),
   };
   picker($('m-me'), techniques, initial.me, (id) => on.change({ me: id }));
@@ -156,6 +157,21 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       straps.setAttribute('aria-pressed', String(grip.straps));
       rows.get('depth').row.classList.toggle('is-off', grip.straps);
       rows.get('depth').input.disabled = grip.straps;
+    },
+
+    /**
+     * How much the verdict rests on the contested direction: the margin when
+     * the opponent's intent or mine sets it more (40/60 either way). When the
+     * range crosses zero, the winner is not settled by the model.
+     */
+    renderRange(lo, hi) {
+      const open = lo < -0.03 && hi > 0.03;
+      el.range.classList.toggle('is-open', open);
+      // One line, so the sheet does not grow over the elbows; the why is in the title.
+      el.range.textContent = `Вилка 40/60: ${signed(lo)}…${signed(hi)}${open ? ' — победитель не определён' : ''}`;
+      el.range.title =
+        'Каким был бы перевес, если направление нагрузки в замке задаёт больше соперник или ты (40/60 вместо поровну). ' +
+        'Если вилка проходит через ноль, модель победителя не определяет — нужна проверка на видео.';
     },
 
     /** Show a profile as chosen (after the opponent's maxima are saved). */
