@@ -419,10 +419,11 @@ export class MatchSolver {
 
   /**
    * Solve a lock-up. `grip` is { depth, height, rotation, straps } (see
-   * DEFAULT_GRIP); `pad: false` takes the elbow pads away, to compare.
+   * DEFAULT_GRIP); `pad: false` takes the elbow pads away, to compare;
+   * `split` weighs the two intents in the contested direction (0.5: even).
    * Everything returned is in world space.
    */
-  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true }) {
+  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true, split = 0.5 }) {
     const techMe = TECHNIQUES.find((t) => t.id === me);
     const techOpp = TECHNIQUES.find((t) => t.id === opp);
     const g = { ...DEFAULT_GRIP, ...grip };
@@ -464,9 +465,11 @@ export class MatchSolver {
     const motionOpp = handMotion(this.opp.rig, poseOpp, bear.opp);
     const eMe = this.#effort(this.me, techMe, motionMe);
     const eOpp = this.#effort(this.opp, techOpp, motionOpp);
+    // `split` is the opponent's share in setting the contested direction: 0.5 is
+    // the even mix of the two intents, the hypothesis everything else rests on.
     const W = {
-      F: eOpp.F.clone().sub(eMe.F).multiplyScalar(0.5),
-      M: eOpp.M.clone().sub(eMe.M).multiplyScalar(0.5),
+      F: eOpp.F.clone().multiplyScalar(split).addScaledVector(eMe.F, -(1 - split)),
+      M: eOpp.M.clone().multiplyScalar(split).addScaledVector(eMe.M, -(1 - split)),
     };
 
     // 4. Every link per newton of W, and how far each athlete can go.
