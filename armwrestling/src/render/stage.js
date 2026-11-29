@@ -22,6 +22,9 @@ const PAD = { size: 17.8 * CM, height: 5.1 * CM, top: 0.14, reach: 0.4 }; // rea
 const TOP = { width: 91.4 * CM, depth: 66.0 * CM, thick: 4 * CM, height: 101.6 * CM };
 const PEG = { radius: 1.27 * CM, height: 15.2 * CM, inset: 2.54 * CM + 1.27 * CM };
 
+/** The table's measurements (dm), for the data export. */
+export const TABLE = { pad: PAD, top: TOP, peg: PEG };
+
 /** Where the table is, in world dm, for a pair of elbows `padDistance` apart (mine at the origin). */
 export function tableLayout(padDistance) {
   const top = PAD.top - PAD.height; // the tabletop's surface

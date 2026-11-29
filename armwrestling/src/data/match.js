@@ -662,6 +662,17 @@ export class MatchSolver {
   }
 }
 
+/**
+ * The model's own constants, for the data export (scripts/export-armlab.mjs):
+ * the grip geometry tables, how the lock settles and how a break moves.
+ * Angles in LIMITS and YIELD are radians.
+ */
+export const MODEL = {
+  grip: { PROFILE, WEB, BEAR, HOLD, PATCH, DEPTH_Y, STRAP_Y, Y_RANGE, PINCH },
+  lock: { STIFF, GAP, FACE, TURN, GOAL, LIMITS, LIMIT },
+  breakdown: { YIELD, YIELD_BODY, DRIVE, DRIVING },
+};
+
 /** Gaussian elimination with partial pivoting for the small normal equations. */
 function solveLinear(A, b) {
   const n = b.length;

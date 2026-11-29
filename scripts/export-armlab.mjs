@@ -1,0 +1,454 @@
+/**
+ * ArmLab data export: everything the model assumes and everything it says,
+ * as CSV tables for checking and calibrating it elsewhere (pandas, R, a
+ * spreadsheet).
+ *
+ *   npm run export:armlab [-- out-dir]      default: export/armlab
+ *
+ * UTF-8 with a BOM, comma-separated, dot decimals. Each table is described
+ * column by column in columns.csv; meta.csv says which commit produced it.
+ *
+ * Tables:
+ *   parameters      every constant: value, unit, meaning, where it comes from
+ *   actions         the 21 joint and trunk actions: typical maximum, test, lever
+ *   action_muscles  which muscles carry each action, and how much
+ *   muscles         the 35 muscles: names, path frames, shape
+ *   techniques      the four techniques: pose, pull, twist
+ *   grip_tables     the grip geometry tables, by how far along the hand
+ *   matches         the big grid: techniques × opponent × strength × grip
+ *   needs           what it takes to win, per matchup, in the test's units
+ *   exercises       every exercise through the rep: pose, link loads, pad
+ */
+
+import { register } from 'node:module';
+import { execSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const three = pathToFileURL(fileURLToPath(new URL('../vendor/three/three.module.min.js', import.meta.url))).href;
+register(
+  `data:text/javascript,${encodeURIComponent(
+    `export async function resolve(s, c, next) { return s === 'three' ? { url: ${JSON.stringify(three)}, shortCircuit: true } : next(s, c); }`,
+  )}`,
+);
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const src = (p) => pathToFileURL(join(root, 'armwrestling/src', p)).href;
+const { Rig, bodyOffset, UPPER_LEN, SHOULDER, ELBOW, WRIST } = await import(src('render/rig.js'));
+const { TABLE } = await import(src('render/stage.js'));
+const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
+const { MUSCLES } = await import(src('data/anatomy.js'));
+const { EXERCISES, RHYTHM, effort, phaseAt, poseAt } = await import(src('data/exercises.js'));
+const { COORDS, PAD_FRICTION, jointDemands, elbowMotion, resistanceLoads, padLinks } = await import(src('data/mechanics.js'));
+const M = await import(src('data/match.js'));
+const T = await import(src('data/tests.js'));
+
+const out = process.argv[2] ?? join(root, 'export/armlab');
+mkdirSync(out, { recursive: true });
+const DEG = 180 / Math.PI;
+const G = 9.81;
+const r = (x, d = 4) => (typeof x !== 'number' || Number.isNaN(x) ? (x ?? '') : Number(x.toFixed(d)));
+const columns = []; // [table, column, unit, meaning]
+
+/** Write a table: `cols` is [[name, unit, meaning]], `rows` are arrays in that order. */
+function table(name, cols, rows) {
+  const esc = (v) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = [cols.map((c) => esc(c[0])).join(','), ...rows.map((row) => row.map(esc).join(','))];
+  writeFileSync(join(out, `${name}.csv`), `﻿${lines.join('\n')}\n`);
+  for (const [col, unit, meaning] of cols) columns.push([name, col, unit, meaning]);
+  console.log(`${name}.csv`.padEnd(22), String(rows.length).padStart(6), 'rows');
+}
+
+// ── parameters ──────────────────────────────────────────────────────────────
+const P = [];
+const param = (group, name, value, unit, meaning, status, source, file) => P.push([group, name, value, unit, meaning, status, source, file]);
+const WAF = 'WAF, правила, стол для борьбы стоя';
+param('стол', 'tabletop width', r(TABLE.top.width * 10, 1), 'см', 'ширина столешницы, поперёк линии спортсменов', 'правило', WAF, 'render/stage.js');
+param('стол', 'tabletop depth', r(TABLE.top.depth * 10, 1), 'см', 'глубина столешницы, между спортсменами', 'правило', WAF, 'render/stage.js');
+param('стол', 'table height', r(TABLE.top.height * 10, 1), 'см', 'от пола до верха столешницы', 'правило', WAF, 'render/stage.js');
+param('стол', 'tabletop thickness', r(TABLE.top.thick * 10, 1), 'см', 'толщина столешницы', 'оценка', 'в правилах нет', 'render/stage.js');
+param('стол', 'elbow pad size', r(TABLE.pad.size * 10, 1), 'см', 'сторона подушки под локоть', 'правило', WAF, 'render/stage.js');
+param('стол', 'elbow pad height', r(TABLE.pad.height * 10, 1), 'см', 'толщина подушки', 'правило', WAF, 'render/stage.js');
+param('стол', 'elbow to pad front', r(TABLE.pad.reach * 10, 1), 'см', 'от центра локтя до переднего края подушки', 'оценка', 'положение подушки в источниках расходится', 'render/stage.js');
+param('стол', 'peg diameter', r(TABLE.peg.radius * 20, 2), 'см', 'диаметр штыря', 'правило', WAF, 'render/stage.js');
+param('стол', 'peg height', r(TABLE.peg.height * 10, 1), 'см', 'высота штыря над столешницей', 'правило', WAF, 'render/stage.js');
+param('рука', 'upper arm length', r(UPPER_LEN * 10, 1), 'см', 'от центра плеча до центра локтя', 'оценка', 'стилизованная геометрия', 'render/rig.js');
+param('рука', 'elbow to wrist', r(WRIST.length() * 10, 1), 'см', 'от центра локтя до запястья (по оси предплечья)', 'оценка', 'стилизованная геометрия', 'render/rig.js');
+param('рука', 'elbow centre over pad', 2.8, 'см', 'от центра локтя до поверхности подушки', 'оценка', 'мягкие ткани под локтём', 'render/overlays.js');
+param('схватка', 'PAD_DISTANCE', r(M.PAD_DISTANCE * 10, 1), 'см', 'между центрами локтей', 'оценка', 'не измерено', 'data/match.js');
+param('схватка', 'PAD_FRICTION', PAD_FRICTION, '', 'трение локтя о подушку (кожа по винилу)', 'оценка', 'не измерено; почти всегда используется до предела', 'data/mechanics.js');
+param('схватка', 'PINCH', M.MODEL.grip.PINCH, 'доля хвата', 'сила ключевого щипка как доля силы на кистевом динамометре', 'литература, порядок', 'Mathiowetz и др., 1985 (нормы хвата и щипка)', 'data/match.js');
+param('схватка', 'DEPTH_Y shallow', M.MODEL.grip.DEPTH_Y[0], 'дм по кисти', 'где лежит кисть соперника при глубине 0 (на пальцах)', 'оценка', '', 'data/match.js');
+param('схватка', 'DEPTH_Y deep', M.MODEL.grip.DEPTH_Y[1], 'дм по кисти', 'где лежит кисть соперника при глубине 1 (ладонь в ладонь)', 'оценка', '', 'data/match.js');
+param('схватка', 'STRAP_Y', M.MODEL.grip.STRAP_Y, 'дм по кисти', 'где держит ремень', 'оценка', '', 'data/match.js');
+for (const [k, v] of Object.entries(M.MODEL.lock.STIFF)) param('замок', `STIFF.${k}`, v, '', 'насколько жёстко сустав держит позу техники в замке', 'параметр решателя', '', 'data/match.js');
+for (const k of ['GAP', 'FACE', 'TURN', 'GOAL', 'LIMIT']) param('замок', k, M.MODEL.lock[k], '', 'вес невязки в методе Левенберга–Марквардта', 'параметр решателя', '', 'data/match.js');
+for (const [k, [lo, hi]] of Object.entries(M.MODEL.lock.LIMITS)) {
+  param('пределы', `LIMITS.${k} min`, r(lo * DEG, 1), '°', 'анатомический предел (мягкий, штрафом)', 'оценка', 'общие анатомические диапазоны', 'data/match.js');
+  param('пределы', `LIMITS.${k} max`, r(hi * DEG, 1), '°', 'анатомический предел (мягкий, штрафом)', 'оценка', 'общие анатомические диапазоны', 'data/match.js');
+}
+for (const [k, v] of Object.entries(M.MODEL.breakdown.YIELD)) param('срыв', `YIELD.${k}`, r(v * DEG, 1), '°', 'насколько уступает сустав в анимации срыва', 'для анимации', '', 'data/match.js');
+param('срыв', 'YIELD_BODY', r(M.MODEL.breakdown.YIELD_BODY * 10, 1), 'см', 'насколько утаскивает плечо, когда сдаёт корпус', 'для анимации', '', 'data/match.js');
+param('срыв', 'DRIVE', r(M.MODEL.breakdown.DRIVE * 10, 1), 'см', 'насколько победитель продавливает замок', 'для анимации', '', 'data/match.js');
+param('пересчёт', 'Epley', '1RM = вес × (1 + повторы/30)', '', 'разовый максимум из подхода', 'литература', 'Epley, 1985', 'data/tests.js');
+param('пересчёт', 'g', G, 'м/с²', 'ускорение свободного падения', 'константа', '', 'data/tests.js');
+table(
+  'parameters',
+  [
+    ['group', '', 'раздел'],
+    ['name', '', 'имя константы в коде'],
+    ['value', 'см. unit', 'значение'],
+    ['unit', '', 'единица'],
+    ['meaning', '', 'что это'],
+    ['status', '', 'правило / литература / оценка / параметр решателя'],
+    ['source', '', 'источник, если есть'],
+    ['file', '', 'файл в armwrestling/src'],
+  ],
+  P,
+);
+
+// ── actions, tests, muscles ────────────────────────────────────────────────
+const levers = T.defaultLevers();
+table(
+  'actions',
+  [
+    ['action', '', 'id движения'],
+    ['name', '', 'название в приложении'],
+    ['coordinate', '', 'координата модели (pron, flex, dev, elbow, ir, sflex, hadd, bx, by, bz, grip)'],
+    ['sign', '', '+1 / −1: в какую сторону координаты движение тянет'],
+    ['group', '', 'arm / shoulder / body'],
+    ['unit', '', 'единица максимума'],
+    ['typical', 'unit', 'типичный максимум нетренированного мужчины (порядок величины)'],
+    ['test', '', 'lever (вес на рычаге) / direct (показание) / torque (Н·м вручную)'],
+    ['test_how', '', 'как выполнять тест'],
+    ['lever_m', 'м', 'плечо рычага по умолчанию'],
+    ['typical_test_kg', 'кг', 'типичный максимум в килограммах теста (разовый)'],
+    ['failure', '', 'что видно, когда звено сдаёт'],
+  ],
+  ACTIONS.map((a) => {
+    const t = T.testOf(a.id);
+    const e = T.entryFromMax(a.id, a.typical);
+    return [a.id, a.name, a.joint, a.sign, a.group ?? 'arm', a.unit ?? 'Н·м', a.typical, t.kind, t.how ?? '', r(levers[a.id] ?? '', 4), r(e.kg ?? '', 2), a.failure ?? ''];
+  }),
+);
+table(
+  'action_muscles',
+  [
+    ['action', '', 'id движения'],
+    ['muscle', '', 'id мышцы'],
+    ['weight', '0..1', 'доля участия мышцы в движении (усилие мышцы = доля нагрузки движения × вес)'],
+  ],
+  Object.entries(ACTION_MUSCLES).flatMap(([a, ms]) => Object.entries(ms).map(([m, w]) => [a, m, w])),
+);
+table(
+  'muscles',
+  [
+    ['muscle', '', 'id мышцы'],
+    ['name', '', 'название'],
+    ['short', '', 'короткое название'],
+    ['latin', '', 'латынь'],
+    ['origin_frame', '', 'система координат начала (T корпус, H плечо, U локтевая, S мягкие ткани, R лучевая, M кисть, Dd.p фаланга)'],
+    ['insertion_frame', '', 'система координат прикрепления'],
+    ['points', '', 'контрольных точек в пути'],
+    ['belly_radius_cm', 'см', 'радиус брюшка на модели'],
+    ['leverage', '', 'есть ли поправка рычага от угла'],
+    ['role', '', 'роль в армрестлинге (текст для тренера на проверку)'],
+  ],
+  MUSCLES.map((m) => [m.id, m.name, m.short, m.latin, m.pts[0][0], m.pts.at(-1)[0], m.pts.length, r(m.r * 10, 2), m.leverage ? 'да' : '', m.role]),
+);
+table(
+  'techniques',
+  [
+    ['technique', '', 'id техники'],
+    ['label', '', 'название'],
+    ...['pron', 'flex', 'dev', 'elbow', 'ir', 'sflex', 'hadd'].map((k) => [`pose_${k}`, '°', `целевой угол ${k} в замке`]),
+    ['pose_grip', '0..1', 'сжатие кулака'],
+    ['pull_x', '', 'направление усилия: −x к своей подушке туше'],
+    ['pull_y', '', 'направление усилия: +y вверх'],
+    ['pull_z', '', 'направление усилия: −z к себе'],
+    ['twist_pron', 'м', 'кручение своими суставами на ньютон тяги: + пронация'],
+    ['twist_flex', 'м', '+ капинг (сгибание кисти)'],
+    ['twist_dev', 'м', '+ подъём на лучевую'],
+  ],
+  M.TECHNIQUES.map((t) => [
+    t.id,
+    t.label,
+    ...['pron', 'flex', 'dev', 'elbow', 'ir', 'sflex', 'hadd'].map((k) => t.pose[k] ?? 0),
+    t.pose.grip,
+    ...t.pull,
+    t.twist.pron ?? 0,
+    t.twist.flex ?? 0,
+    t.twist.dev ?? 0,
+  ]),
+);
+const GRIP_MEANING = {
+  PROFILE: ['дм', 'где перепонка соперника над твоей ладонью (x, − в сторону ладони)'],
+  WEB: ['дм', 'где перепонка поперёк ладони (z, − к большому пальцу)'],
+  BEAR: ['дм', 'центр давления над ладонью (x)'],
+  HOLD: ['доля', 'доля силы хвата, которую пальцы реально используют'],
+  PATCH: ['м', 'ширина контакта, на которой держится кручение'],
+};
+table(
+  'grip_tables',
+  [
+    ['table', '', 'таблица в data/match.js'],
+    ['y_dm', 'дм', 'где по кисти лежит кисть соперника: от запястья 0, костяшки 1.0'],
+    ['value', 'см. unit', 'значение'],
+    ['unit', '', 'единица'],
+    ['meaning', '', 'что это'],
+    ['status', '', 'всё — оценки, калибровать по видео'],
+  ],
+  Object.entries(GRIP_MEANING).flatMap(([name, [unit, meaning]]) => M.MODEL.grip[name].map(([y, v]) => [name, y, v, unit, meaning, 'оценка'])),
+);
+
+// ── matches: the big grid ──────────────────────────────────────────────────
+// A trained arm, as in the lint: wrists, forearm and elbow two to two and a half times typical.
+const TRAINED = { ...TYPICAL, wristFlex: 30, wristExt: 20, radialDev: 25, ulnarDev: 25, pronation: 20, supination: 22, elbowFlex: 120, elbowExt: 80, shoulderIR: 100, shoulderER: 60, grip: 55 };
+const CAPS = { typical: TYPICAL, trained: TRAINED };
+const solver = new M.MatchSolver();
+const POSE = ['pron', 'flex', 'dev', 'elbow', 'ir', 'sflex', 'hadd'];
+const ids = ACTIONS.map((a) => a.id);
+const matchCols = [
+  ['scenario', '', 'номер строки'],
+  ['me', '', 'твоя техника'],
+  ['opp', '', 'техника соперника'],
+  ['profile', '', 'сила соперника: same как ты, toproller, hooker, stronger (+30%)'],
+  ['caps_me', '', 'твои максимумы: typical или trained (см. TRAINED в скрипте)'],
+  ['depth', '0..1', 'глубина хвата: 0 на пальцах, 1 ладонь в ладонь'],
+  ['height_cm', 'см', '+ твоя кисть выше'],
+  ['rotation_deg', '°', 'поворот замка: − к крюку, + к верху'],
+  ['rotation_set', '', 'natural (посередине техник) или set (задан)'],
+  ['straps', '', '1 ремни'],
+  ['winner', '', 'me / opp / even (|margin| < 3%)'],
+  ['margin', 'доля', 'перевес: твой предел / его предел − 1'],
+  ['force_N', 'Н', 'оспариваемая сила, на которой кто-то сдаётся'],
+  ['force_kg', 'кг', 'то же в кг'],
+  ['limit_me_N', 'Н', 'сколько держишь ты'],
+  ['limit_opp_N', 'Н', 'сколько держит соперник'],
+  ['first_me', '', 'первое звено, которое сдаётся у тебя'],
+  ['first_opp', '', 'первое звено у соперника'],
+  ['lock_gap_cm', 'см', 'невязка замка'],
+  ['lock_facing', '', 'насколько ладони напротив (1 — точно)'],
+  ['lock_rotation_deg', '°', 'средняя ротация предплечий в замке'],
+  ...POSE.map((k) => [`me_${k}`, '°', `твой угол ${k} в замке`]),
+  ...['bx', 'by', 'bz'].map((k) => [`me_${k}_cm`, 'см', `где корпус держит твоё плечо (${k}, от покоя)`]),
+  ...POSE.map((k) => [`opp_${k}`, '°', `угол ${k} соперника`]),
+  ...['bx', 'by', 'bz'].map((k) => [`opp_${k}_cm`, 'см', `плечо соперника (${k})`]),
+  ...['x', 'y', 'z'].map((k) => [`W_F${k}`, 'Н/Н', `оспариваемая сила на твоей кисти на ньютон, мир ${k}`]),
+  ...['x', 'y', 'z'].map((k) => [`W_M${k}`, 'Н·м/Н', `оспариваемый момент на ньютон, мир ${k}`]),
+  ['zone_palm_N', 'Н', 'держит ладонь в ладонь'],
+  ['zone_fingers_me_N', 'Н', 'держат твои пальцы'],
+  ['zone_fingers_opp_N', 'Н', 'держат пальцы соперника'],
+  ['zone_strap_N', 'Н', 'держит ремень'],
+  ['zone_thumbs_N', 'Н', 'держит замок больших пальцев'],
+  ['thumb_share_me', 'доля', 'замок больших пальцев от твоего щипка'],
+  ['thumb_share_opp', 'доля', 'то же у соперника'],
+  ...['x', 'y', 'z'].map((k) => [`pad_me_${k}_N`, 'Н', `подушка толкает твой локоть, мир ${k} (y вверх)`]),
+  ...['x', 'y', 'z'].map((k) => [`pad_opp_${k}_N`, 'Н', `подушка толкает локоть соперника, ${k}`]),
+  ...ids.map((id) => [`me_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на твоё звено ${id} в момент срыва`]),
+  ...ids.map((id) => [`me_share_${id}`, 'доля', `то же как доля твоего максимума`]),
+  ...ids.map((id) => [`opp_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на звено ${id} соперника`]),
+  ...ids.map((id) => [`opp_share_${id}`, 'доля', `доля максимума соперника`]),
+];
+const rows = [];
+const row = (settings, meta) => {
+  const res = solver.solve(settings);
+  const link = (list, id, key) => {
+    const d = list.find((x) => x.action.id === id);
+    return d ? r(d[key], 5) : 0;
+  };
+  const bo = (pose) => {
+    const b = bodyOffset(pose);
+    return [b.bx, b.by, b.bz].map((v) => r(v * 100, 2));
+  };
+  rows.push([
+    rows.length + 1,
+    settings.me,
+    settings.opp,
+    meta.profile,
+    meta.caps,
+    settings.grip.depth,
+    settings.grip.height,
+    r(res.rotation, 2),
+    meta.rotationSet,
+    settings.grip.straps ? 1 : 0,
+    res.winner,
+    r(res.margin, 5),
+    r(res.newtons, 2),
+    r(res.kg, 3),
+    r(res.sMe, 2),
+    r(res.sOpp, 2),
+    res.me[0].action.id,
+    res.opp[0].action.id,
+    r(res.mismatch * 10, 4),
+    r(res.facing, 5),
+    r(res.rotation, 2),
+    ...POSE.map((k) => r(res.poses.me[k] ?? 0, 2)),
+    ...bo(res.poses.meRad),
+    ...POSE.map((k) => r(res.poses.opp[k] ?? 0, 2)),
+    ...bo(res.poses.oppRad),
+    ...res.wrench.F.toArray().map((v) => r(v, 5)),
+    ...res.wrench.M.toArray().map((v) => r(v, 6)),
+    r(res.zones.palm, 2),
+    r(res.zones.me, 2),
+    r(res.zones.opp, 2),
+    r(res.zones.strap, 2),
+    r(res.zones.thumbs, 2),
+    r(res.zones.thumbShare.me, 4),
+    r(res.zones.thumbShare.opp, 4),
+    ...res.pads.me.toArray().map((v) => r(v, 2)),
+    ...res.pads.opp.toArray().map((v) => r(v, 2)),
+    ...ids.map((id) => link(res.me, id, 'torque')),
+    ...ids.map((id) => link(res.me, id, 'share')),
+    ...ids.map((id) => link(res.opp, id, 'torque')),
+    ...ids.map((id) => link(res.opp, id, 'share')),
+  ]);
+};
+const PROFILES = ['same', 'toproller', 'hooker', 'stronger'];
+const t0 = Date.now();
+for (const me of M.TECHNIQUES.map((t) => t.id)) {
+  for (const opp of M.TECHNIQUES.map((t) => t.id)) {
+    for (const profile of PROFILES) {
+      for (const [capsName, caps] of Object.entries(CAPS)) {
+        const base = { me, opp, capsMe: caps, capsOpp: M.profileCaps(profile, caps) };
+        const meta = { profile, caps: capsName, rotationSet: 'natural' };
+        const natural = M.naturalRotation(me, opp);
+        // Depth × height at the natural rotation, and one strapped grip.
+        for (const depth of [0, 0.25, 0.5, 0.75, 1]) {
+          for (const height of [-2, -1, 0, 1, 2]) row({ ...base, grip: { depth, height, rotation: natural, straps: false } }, meta);
+        }
+        for (const height of [-2, -1, 0, 1, 2]) row({ ...base, grip: { depth: 0.5, height, rotation: natural, straps: true } }, meta);
+        // The lock's rotation, set, at a middle grip.
+        for (const rotation of [-40, -30, -20, -10, 0, 10, 20, 30, 40]) {
+          row({ ...base, grip: { depth: 0.5, height: 0, rotation, straps: false } }, { ...meta, rotationSet: 'set' });
+        }
+      }
+    }
+  }
+}
+table('matches', matchCols, rows);
+console.log(`  (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+
+// ── needs: what it takes to win ────────────────────────────────────────────
+const needRows = [];
+for (const me of M.TECHNIQUES.map((t) => t.id)) {
+  for (const opp of M.TECHNIQUES.map((t) => t.id)) {
+    for (const profile of PROFILES) {
+      for (const [capsName, caps] of Object.entries(CAPS)) {
+        const settings = { me, opp, grip: { ...M.DEFAULT_GRIP, rotation: M.naturalRotation(me, opp) }, capsMe: caps, capsOpp: M.profileCaps(profile, caps) };
+        const before = solver.solve(settings);
+        if (before.margin >= 0.031) continue;
+        const { list, result } = solver.needs(settings);
+        for (const n of list) {
+          const g = T.gainInTest(n.action.id, n.from, n.to);
+          needRows.push([me, opp, profile, capsName, r(before.margin, 4), r(result.margin, 4), n.action.id, n.action.name, r(n.from, 3), r(n.to, 3), r(n.to / n.from - 1, 4), r(g.amount, 2), g.unit, r(g.lever ?? '', 4)]);
+        }
+      }
+    }
+  }
+}
+table(
+  'needs',
+  [
+    ['me', '', 'твоя техника'],
+    ['opp', '', 'техника соперника'],
+    ['profile', '', 'сила соперника'],
+    ['caps_me', '', 'твои максимумы'],
+    ['margin_before', 'доля', 'перевес сейчас'],
+    ['margin_after', 'доля', 'перевес с прибавкой (цель +3%)'],
+    ['action', '', 'какое звено поднять'],
+    ['name', '', 'название'],
+    ['max_from', 'unit', 'максимум сейчас'],
+    ['max_to', 'unit', 'нужный максимум'],
+    ['gain', 'доля', 'на сколько поднять'],
+    ['gain_test', 'см. test_unit', 'прибавка в тесте (кг на тросе/динамометре/безмене или Н·м)'],
+    ['test_unit', '', 'единица прибавки'],
+    ['lever_m', 'м', 'плечо рычага теста'],
+  ],
+  needRows,
+);
+
+// ── exercises through the rep ──────────────────────────────────────────────
+const probe = new Rig({ probe: true });
+const exRows = [];
+const KG = 10;
+const coordIds = ACTIONS.filter((a) => a.id !== 'grip').map((a) => a.id);
+for (const ex of EXERCISES) {
+  for (const v of ex.variants) {
+    for (let i = 0; i <= 20; i++) {
+      const u = i / 20;
+      const { deg, rad } = poseAt(ex, u);
+      const demands = jointDemands(probe, rad, v.resist, KG * G, TYPICAL);
+      const Q = resistanceLoads(probe, rad, v.resist);
+      const pulls = Object.fromEntries(COORDS.map((q) => [q, Q[q] * 0.1 * KG * G]));
+      const pad = padLinks(pulls, elbowMotion(probe, rad), TYPICAL);
+      const by = (id, key) => r(demands.find((d) => d.action.id === id)?.[key] ?? 0, 5);
+      exRows.push([
+        ex.id,
+        v.id,
+        v.resist.kind,
+        r(u, 3),
+        ex.phases[phaseAt(ex, u)].name,
+        r(effort(u), 3),
+        ...['pron', 'flex', 'dev', 'elbow', 'ir'].map((k) => r(deg[k], 2)),
+        ...pad.R.toArray().map((x) => r(x, 2)),
+        ...coordIds.map((id) => by(id, 'torque')),
+        ...coordIds.map((id) => by(id, 'share')),
+      ]);
+    }
+  }
+}
+table(
+  'exercises',
+  [
+    ['exercise', '', 'упражнение'],
+    ['variant', '', 'вариант сопротивления'],
+    ['resist', '', 'cable (трос) или opponent (тяга соперника)'],
+    ['u', '0..1', 'фаза повтора'],
+    ['phase', '', 'название фазы'],
+    ['effort', '0..1', 'сколько спортсмен вкладывает в этой фазе'],
+    ...['pron', 'flex', 'dev', 'elbow', 'ir'].map((k) => [`pose_${k}`, '°', `угол ${k}`]),
+    ...['x', 'y', 'z'].map((k) => [`pad_${k}_N`, 'Н', `подушка толкает локоть (мир ${k}) при ${KG} кг`]),
+    ...coordIds.map((id) => [`load_${id}`, 'Н·м или Н', `нагрузка на звено ${id} при ${KG} кг сопротивления`]),
+    ...coordIds.map((id) => [`share_${id}`, 'доля', `доля типичного максимума ${id} при ${KG} кг`]),
+  ],
+  exRows,
+);
+
+// ── meta and the column dictionary ─────────────────────────────────────────
+let commit = '';
+try {
+  commit = execSync('git rev-parse --short HEAD', { cwd: root }).toString().trim();
+} catch {
+  commit = 'unknown';
+}
+table(
+  'meta',
+  [
+    ['key', '', ''],
+    ['value', '', ''],
+  ],
+  [
+    ['model', 'ArmLab'],
+    ['commit', commit],
+    ['exported', new Date().toISOString()],
+    ['units', 'длины в см (в коде дм), силы в Н, моменты в Н·м, углы в °; мир: y вверх, ты стоишь со стороны −z лицом к +z'],
+    ['matches', 'все строки — выход модели при данных входах; это не измерения'],
+    ['shoulder', `плечо в покое: ${SHOULDER.toArray().map((x) => r(x * 10, 1)).join(', ')} см`],
+  ],
+);
+table(
+  'columns',
+  [
+    ['table', '', 'таблица'],
+    ['column', '', 'столбец'],
+    ['unit', '', 'единица'],
+    ['meaning', '', 'что значит'],
+  ],
+  [...columns],
+);
+console.log(`\nВыгружено в ${out}`);

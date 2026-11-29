@@ -10,6 +10,10 @@ UI text is in Russian, and so is the conversation with the user.
 - `npm run check:armlab` is the physics lint: exercises by virtual work plus the
   match invariants. It must pass before every commit.
 - `npm run build:armlab` builds `dist/`, which holds only `armwrestling/` and `vendor/three`.
+- `npm run export:armlab [-- dir]` writes the model's data as CSV (default
+  `export/armlab/`, gitignored); `python3 scripts/armlab-xlsx.py <dir> <xlsx>`
+  turns it into one workbook. `armwrestling/BIOMECHANICS.md` explains the model
+  and lists the literature; keep both in step with the model.
 - Work branch: `ccr-15aa77c8-v3nco9`. It has no PR yet; open one only when asked.
 - Render static site `armlab` (`srv-dc4solp7lnhs739nnik0`): https://armlab.onrender.com/armwrestling/.
   Autodeploy does not fire, because Render's GitHub app has no access to this repo.
