@@ -1,13 +1,14 @@
 /**
  * The "weak link" sheet: torque on every joint against the athlete's maximum
- * for that action, live through the rep, and a form for the athlete's own
- * maximums. The maths is in data/mechanics.js; this file only draws it.
+ * for that action, live through the rep. The athlete's own maxima are entered
+ * on the maxima sheet (maxima.js). The maths is in data/mechanics.js; this
+ * file only draws it.
  */
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => (n < 10 ? n.toFixed(1) : Math.round(n).toString()).replace('.', ',');
 
-export function createWeakPanel({ actions, typical, on }) {
+export function createWeakPanel({ on }) {
   const el = {
     card: $('weak-card'),
     context: $('weak-context'),
@@ -16,8 +17,6 @@ export function createWeakPanel({ actions, typical, on }) {
     forceLabel: $('weak-force-label'),
     forceOut: $('weak-force-out'),
     list: $('weak-list'),
-    form: $('weak-form'),
-    fields: $('weak-fields'),
     source: $('weak-source'),
   };
 
@@ -31,46 +30,9 @@ export function createWeakPanel({ actions, typical, on }) {
     return li;
   });
 
-  // Own-maximum inputs, one per action, the shoulder's and the trunk's under their own headings.
-  const GROUPS = { shoulder: 'Плечо', body: 'Корпус — удержание плеча, Н' };
-  let group = null;
-  const inputs = new Map(
-    actions.map((a) => {
-      if (a.group && a.group !== group) {
-        group = a.group;
-        const head = document.createElement('p');
-        head.className = 'weak__group';
-        head.textContent = GROUPS[group];
-        el.fields.append(head);
-      }
-      const label = document.createElement('label');
-      label.className = 'weak__field';
-      label.innerHTML = '<span></span><input type="number" inputmode="decimal" min="1" max="500" step="0.5" /><small></small>';
-      label.querySelector('span').textContent = a.field ?? a.name;
-      label.querySelector('small').textContent = a.unit ?? 'Н·м';
-      el.fields.append(label);
-      return [a.id, label.querySelector('input')];
-    }),
-  );
-
   el.force.addEventListener('input', () => on.force(Number(el.force.value)));
   $('weak-close').addEventListener('click', () => on.close());
-  $('weak-edit').addEventListener('click', () => {
-    el.form.hidden = !el.form.hidden;
-  });
-  $('weak-reset').addEventListener('click', () => {
-    for (const [id, input] of inputs) input.value = String(typical[id]);
-  });
-  el.form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const caps = {};
-    for (const [id, input] of inputs) {
-      const v = Number(String(input.value).replace(',', '.'));
-      caps[id] = Number.isFinite(v) && v > 0 ? v : typical[id];
-    }
-    el.form.hidden = true;
-    on.save(caps);
-  });
+  $('weak-edit').addEventListener('click', () => on.edit());
 
   return {
     get open() {
@@ -81,14 +43,12 @@ export function createWeakPanel({ actions, typical, on }) {
     },
     hide() {
       el.card.hidden = true;
-      el.form.hidden = true;
     },
 
-    setCapacities(caps, own) {
-      for (const [id, input] of inputs) input.value = String(caps[id]);
+    setCapacities(own) {
       el.source.textContent = own
-        ? 'Максимумы — твои. Изменить можно в «Мои максимумы».'
-        : 'Максимумы — порядок величин для нетренированного мужчины. Введи свои — и расчёт станет твоим.';
+        ? 'Максимумы — твои. Изменить можно в «Мои веса и максимумы».'
+        : 'Максимумы — порядок величин для нетренированного мужчины. Впиши свои веса из зала — и расчёт станет твоим.';
     },
 
     setForce(kg, cable) {

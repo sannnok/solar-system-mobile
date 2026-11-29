@@ -26,6 +26,8 @@ import {
   profileCaps,
 } from './data/match.js';
 import { createMatchPanel } from './matchPanel.js';
+import { createMaximaPanel } from './maxima.js';
+import { gainInTest } from './data/tests.js';
 import { CameraRig, VIEWS } from './render/camera.js';
 import { MuscleSystem } from './render/muscles.js';
 import { Overlays } from './render/overlays.js';
@@ -40,6 +42,8 @@ const BACKGROUND = '#070b12';
 const PEAK_PHASE = 2;
 const G = 9.81;
 const CAPS_KEY = 'armlab.capacities';
+const OPP_KEY = 'armlab.opp.capacities';
+const ENTRIES_KEY = 'armlab.entries';
 
 telegram.init(BACKGROUND);
 
@@ -120,6 +124,8 @@ const state = {
   forceKg: 15,
   caps: { ...TYPICAL },
   ownCaps: false,
+  oppCaps: null, // a real opponent's maxima, for the "Мой соперник" profile
+  entries: { me: null, opp: null }, // what each typed in: kg, reps, lever per action
   match: {
     on: false,
     me: 'hook',
@@ -160,38 +166,65 @@ const ui = createUI({
 });
 
 const weak = createWeakPanel({
-  actions: ACTIONS,
-  typical: TYPICAL,
   on: {
     close: () => setWeak(false),
+    edit: () => setMaxima(true, 'me'),
     force(kg) {
       state.forceKg = kg;
       weak.setForce(kg, state.variant.resist.kind === 'cable');
       updateWeak();
     },
-    save(caps) {
-      state.caps = caps;
-      state.ownCaps = true;
-      weak.setCapacities(caps, true);
-      telegram.storage.set(CAPS_KEY, JSON.stringify(caps));
+  },
+});
+weak.setCapacities(false);
+
+// Weights from the gym, mine and a real opponent's, turned into maxima (maxima.js, data/tests.js).
+const maxima = createMaximaPanel({
+  actions: ACTIONS,
+  typical: TYPICAL,
+  on: {
+    close: () => setMaxima(false),
+    save(who, caps, entries) {
+      state.entries[who] = entries;
+      if (who === 'me') {
+        state.caps = caps;
+        state.ownCaps = true;
+        weak.setCapacities(true);
+        telegram.storage.set(CAPS_KEY, JSON.stringify(caps));
+      } else {
+        state.oppCaps = caps;
+        telegram.storage.set(OPP_KEY, JSON.stringify(caps));
+        // Entering an opponent means fighting him.
+        state.match.profile = 'custom';
+        matchPanel.setProfile('custom');
+      }
+      telegram.storage.set(ENTRIES_KEY, JSON.stringify(state.entries));
       telegram.haptic('success');
       updateWeak();
       if (state.match.on) solveMatch(true);
     },
   },
 });
-weak.setCapacities(state.caps, false);
-telegram.storage.get(CAPS_KEY).then((raw) => {
+const parse = (raw) => {
   try {
-    const saved = raw ? JSON.parse(raw) : null;
-    if (!saved) return;
-    state.caps = { ...TYPICAL, ...saved };
-    state.ownCaps = true;
-    weak.setCapacities(state.caps, true);
-    if (state.match.on) solveMatch(true);
+    return raw ? JSON.parse(raw) : null;
   } catch {
-    // A corrupt value just means typical maximums.
+    return null; // a corrupt value just means typical maxima
   }
+};
+Promise.all([CAPS_KEY, OPP_KEY, ENTRIES_KEY].map((k) => telegram.storage.get(k))).then(([caps, opp, entries]) => {
+  const mine = parse(caps);
+  const theirs = parse(opp);
+  state.entries = { me: null, opp: null, ...(parse(entries) ?? {}) };
+  if (mine) {
+    state.caps = { ...TYPICAL, ...mine };
+    state.ownCaps = true;
+    weak.setCapacities(true);
+  }
+  if (theirs) state.oppCaps = { ...TYPICAL, ...theirs };
+  maxima.set('me', { caps: state.caps, entries: state.entries.me, own: Boolean(mine) });
+  maxima.set('opp', { caps: state.oppCaps ?? TYPICAL, entries: state.entries.opp, own: Boolean(theirs) });
+  if (state.match.on && (mine || theirs)) solveMatch(true);
 });
 
 let gripHaptic = 0;
@@ -221,6 +254,7 @@ const matchPanel = createMatchPanel({
       }
     },
     play: playBreak,
+    maxima: () => setMaxima(true, state.match.profile === 'custom' ? 'opp' : 'me'),
     tab: () => requestAnimationFrame(layout),
   },
 });
@@ -231,6 +265,7 @@ function enterMatch() {
   state.match.on = true;
   selectMuscle(null);
   setWeak(false);
+  if (maxima.open) setMaxima(false);
   ghost.root.visible = false;
   ui.setMatchMode(true);
   matchPanel.hidden = false;
@@ -266,7 +301,7 @@ function leaveMatch() {
 
 const matchSettings = () => {
   const m = state.match;
-  return { me: m.me, opp: m.opp, grip: { ...m.grip }, capsMe: state.caps, capsOpp: profileCaps(m.profile, state.caps) };
+  return { me: m.me, opp: m.opp, grip: { ...m.grip }, capsMe: state.caps, capsOpp: profileCaps(m.profile, state.caps, state.oppCaps) };
 };
 
 /** Solve the lock-up and show it; `sweeps` also redraws the grip curves (a few dozen solves). */
@@ -361,9 +396,32 @@ function scheduleSweeps() {
     const key = keys.shift();
     out[key] = solver.sweep(settings, key);
     if (keys.length) setTimeout(next, 0);
-    else matchPanel.renderSweeps(out, settings.grip, state.match.result.margin);
+    else {
+      matchPanel.renderSweeps(out, settings.grip, state.match.result.margin);
+      setTimeout(() => run === sweepRun && showNeeds(settings), 0);
+    }
   };
   setTimeout(next, 30);
+}
+
+/** What it would take to win, in what the athlete lifts (data/tests.js), on the links tab. */
+function showNeeds(settings) {
+  const r = state.match.result;
+  const custom = state.match.profile === 'custom' ? Boolean(state.oppCaps) : null;
+  if (r.winner === 'me') {
+    matchPanel.renderNeeds({ winning: true, first: r.me[0].action.name, custom });
+    return;
+  }
+  const { list } = solver.needs(settings);
+  const kg = (x) => String(Math.max(0.5, Math.ceil(x * 2) / 2)).replace('.', ',');
+  matchPanel.renderNeeds({
+    custom,
+    list: list.map((n) => {
+      const g = gainInTest(n.action.id, n.from, n.to, state.entries.me?.[n.action.id]?.lever ?? null);
+      const amount = g.unit === 'кг' ? `+${kg(g.amount)} кг` : `+${Math.ceil(g.amount)} ${g.unit}`;
+      return { name: n.action.name.toLowerCase(), gain: amount };
+    }),
+  });
 }
 
 /**
@@ -455,10 +513,25 @@ function selectVariant(id) {
   telegram.haptic('select');
 }
 
+/** The maxima sheet, for me or for the opponent. */
+function setMaxima(open, who = 'me') {
+  if (open) {
+    selectMuscle(null);
+    weak.hide();
+    maxima.show(who);
+    telegram.backButton(true, () => setMaxima(false));
+    telegram.haptic('light');
+  } else {
+    maxima.hide();
+    telegram.backButton(false);
+  }
+}
+
 /** Only one sheet over the controls at a time; Telegram's back button closes it. */
 function setWeak(open) {
   if (open) {
     selectMuscle(null);
+    maxima.hide();
     weak.show();
     updateWeak();
     telegram.backButton(true, () => setWeak(false));
@@ -509,6 +582,7 @@ function selectMuscle(id) {
   muscles.select(id);
   if (id) {
     if (weak.open) weak.hide();
+    if (maxima.open) maxima.hide();
     ui.openMuscle(infoById.get(id));
     ui.setMuscleLoad(state.acts[id] ?? 0);
     telegram.backButton(true, () => selectMuscle(null));
@@ -563,6 +637,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'Escape') {
     selectMuscle(null);
     setWeak(false);
+    setMaxima(false);
   }
 });
 

@@ -297,6 +297,50 @@ expect(
   `«${fall.link.action.name.toLowerCase()}», плечо уехало на ${(towardMe * 10).toFixed(0)} см`,
 );
 
+
+// ── from the gym to the model (armwrestling/src/data/tests.js), and what it takes to win ──
+const T = await import('../armwrestling/src/data/tests.js');
+const { jointDemands } = await import('../armwrestling/src/data/mechanics.js');
+const { EXERCISES: EXS, poseAt: poseOf, RHYTHM: RH } = await import('../armwrestling/src/data/exercises.js');
+const { ACTIONS } = await import('../armwrestling/src/data/strength.js');
+const { profileCaps } = await import('../armwrestling/src/data/match.js');
+console.log('\nВеса из зала');
+const probe = new Rig({ probe: true });
+let worstConvert = 0;
+for (const [id, t] of Object.entries(T.TESTS)) {
+  if (!t.exercise) continue;
+  // 12 kg for 5 reps on the app's cable: at the hardest point of the rep, the statics must load the
+  // joint with exactly the maximum the converter gives.
+  const ex = EXS.find((e) => e.id === t.exercise);
+  const cable = ex.variants.find((v) => v.resist.kind === 'cable').resist;
+  const kg = T.oneRepMax(12, 5);
+  const torque = Math.max(
+    ...[0.02, RH.up, (RH.up + RH.top) / 2, RH.top].map((u) => jointDemands(probe, poseOf(ex, u).rad, cable, kg * T.G, TYPICAL).find((d) => d.joint === t.joint).torque),
+  );
+  worstConvert = Math.max(worstConvert, Math.abs(torque / T.maxFromEntry(id, { kg: 12, reps: 5 }) - 1));
+}
+expect(worstConvert < 0.01, 'Вес на тросе в упражнении приложения → максимум: статика даёт тот же момент на суставе', `расхождение до ${(worstConvert * 100).toFixed(2)}%`);
+const roundTrip = Math.max(...ACTIONS.map((a) => Math.abs(T.maxFromEntry(a.id, T.entryFromMax(a.id, TYPICAL[a.id])) / TYPICAL[a.id] - 1)));
+expect(roundTrip < 1e-9, 'Максимум → вес → максимум сходится для каждого движения');
+let needsOk = true;
+let needsDetail = '';
+for (const [me, opp, prof] of [['hook', 'top', 'toproller'], ['top', 'top', 'stronger'], ['press', 'hook', 'same'], ['hook', 'hook', 'hooker']]) {
+  const settings = { me, opp, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(me, opp) }, capsMe: TYPICAL, capsOpp: profileCaps(prof, TYPICAL) };
+  const target = 0.031;
+  const { list, result } = solver.needs(settings, { target });
+  const short = { ...TYPICAL };
+  for (const n of list) short[n.action.id] = n.from + 0.9 * (n.to - n.from);
+  const almost = solver.solve({ ...settings, capsMe: short }).margin;
+  if (!(result.margin >= target - 1e-3 && almost < target && list.length)) needsOk = false;
+  needsDetail ||= `${list.map((n) => `${n.action.name.toLowerCase()} +${Math.round((n.to / n.from - 1) * 100)}%`).join(', ')}: ${pct(result.margin)}, с 90% прибавки ${pct(almost)}`;
+}
+const already = solver.needs({ me: 'hook', opp: 'top', grip: { ...DEFAULT_GRIP, rotation: naturalRotation('hook', 'top') }, capsMe: TYPICAL, capsOpp: TYPICAL }, { target: 0 });
+expect(
+  needsOk && already.list.length === 0,
+  'Чего не хватает до победы: с этой прибавкой выигрываешь, с 90% от неё — ещё нет; кто и так выигрывает, тому ничего не нужно',
+  `крюк против верховика — ${needsDetail}`,
+);
+
 // ── the clasp: fingers wrap the other hand, thumbs lock (armwrestling/src/render/grasp.js) ──
 const { graspEachOther, interpenetration } = await import('../armwrestling/src/render/grasp.js');
 const { PAD_DISTANCE } = await import('../armwrestling/src/data/match.js');

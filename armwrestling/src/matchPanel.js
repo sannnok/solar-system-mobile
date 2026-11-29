@@ -51,11 +51,14 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
     me: $('m-links-me'),
     opp: $('m-links-opp'),
     zones: $('m-zones'),
+    need: $('m-need'),
+    profile: $('m-profile'),
   };
   picker($('m-me'), techniques, initial.me, (id) => on.change({ me: id }));
   picker($('m-opp'), techniques, initial.opp, (id) => on.change({ opp: id }));
   picker($('m-profile'), profiles, initial.profile, (id) => on.change({ profile: id }));
   el.play.addEventListener('click', () => on.play());
+  $('m-maxima').addEventListener('click', () => on.maxima());
 
   // Tabs: the grip or the links.
   const tabs = [...$('m-tabs').querySelectorAll('button')];
@@ -152,6 +155,32 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       rows.get('depth').input.disabled = grip.straps;
     },
 
+    /** Show a profile as chosen (after the opponent's maxima are saved). */
+    setProfile(id) {
+      el.profile.value = id;
+    },
+
+    /**
+     * What it would take to win: [{ name, gain }] (gain in words: "+4,5 кг"),
+     * or `winning` with the link that would give first.
+     */
+    renderNeeds({ list, winning, first, custom }) {
+      const who = custom === false ? ' Максимумы соперника не введены — у него типичные.' : '';
+      if (winning) {
+        el.need.textContent = `Ты сильнее в этом замке: первым у тебя упрётся «${first.toLowerCase()}».${who}`;
+        return;
+      }
+      el.need.replaceChildren(document.createTextNode('Чтобы выиграть, добавь: '));
+      list.forEach((n, i) => {
+        if (i) el.need.append(' · ');
+        const b = document.createElement('b');
+        b.textContent = `${n.name} ${n.gain}`;
+        el.need.append(b);
+        if (n.how) el.need.append(` (${n.how})`);
+      });
+      el.need.append(`.${who}`);
+    },
+
     setPlaying(playing) {
       el.play.disabled = playing;
       el.play.textContent = playing ? '…' : '▶ Срыв';
@@ -175,16 +204,16 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       list(el.opp, result.opp, winner !== 'opp');
       // Where the grip holds at that force (data/match.js, zones).
       const z = result.zones;
-      const kgOf = (n) => `${Math.round(n / 9.81)} кг`;
-      const parts = [`ладонь ${kgOf(z.palm)}`];
-      if (result.grip.straps) parts.push(`ремень ${kgOf(z.strap)}`);
-      else parts.push(`твои пальцы ${kgOf(z.me)}`, `его пальцы ${kgOf(z.opp)}`);
-      parts.push(`большие пальцы ${kgOf(z.thumbs)}`);
+      const n = (x) => Math.round(x / 9.81);
+      const parts = [`ладонь ${n(z.palm)}`];
+      if (result.grip.straps) parts.push(`ремень ${n(z.strap)}`);
+      else parts.push(`твои пальцы ${n(z.me)}`, `его ${n(z.opp)}`);
+      parts.push(`большие ${n(z.thumbs)} кг`);
       // The pads: how hard each elbow is pressed in (the athlete leans on it to spare the shoulder and trunk).
       const pads = result.pads;
       el.zones.textContent =
-        `Где держится хват: ${parts.join(' · ')}. ` +
-        `Локоть давит в подушку: ты ${kgOf(Math.max(0, pads.me.y))}, соперник ${kgOf(Math.max(0, pads.opp.y))}.`;
+        `Хват держат: ${parts.join(' · ')}. ` +
+        `Локоть в подушку: ты ${n(Math.max(0, pads.me.y))}, он ${n(Math.max(0, pads.opp.y))} кг.`;
     },
 
     /**

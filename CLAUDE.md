@@ -60,6 +60,15 @@ UI text is in Russian, and so is the conversation with the user.
 - `strength.js` holds the action maxima. Grip is an action in kg, not N·m. The
   trunk actions (`body*`, group 'body') are newtons and rough estimates.
 - Techniques: hook, top, side, press (shoulder up over the hand and behind it).
+- `data/tests.js` turns gym weights into maxima: lever tests (kg × reps by Epley
+  × g × lever; the default lever for the app's exercises is the largest torque
+  their cable puts on the joint per newton over the rep, otherwise forearm or
+  hand length), direct readings (dynamometer kg; luggage scale kg → N for the
+  trunk), N·m for the shoulder swing. `maxima.js` is the sheet, for me and for
+  the opponent ("Мой соперник" profile). Stored keys: `armlab.capacities`,
+  `armlab.opp.capacities`, `armlab.entries`.
+- `MatchSolver.needs()` raises my maxima link by link until I hold the force
+  the opponent breaks at (+3%); the links tab shows it in kg on those tests.
 
 ## Rules learned the hard way
 

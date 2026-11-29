@@ -93,6 +93,7 @@
               <div><p class="match__col">Соперник</p><ol class="m-links" id="m-links-opp"></ol></div>
             </div>
             <p class="match__zones" id="m-zones"></p>
+            <p class="match__need-text"><span id="m-need"></span> <button class="link" id="m-maxima" type="button">Веса →</button></p>
           </div>
         </div>
 
@@ -161,20 +162,38 @@
         </label>
         <ol class="weak__list" id="weak-list"></ol>
         <p class="weak__source" id="weak-source"></p>
-        <button class="chip" id="weak-edit" type="button">Мои максимумы</button>
-        <form class="weak__form" id="weak-form" hidden>
-          <div class="weak__fields" id="weak-fields"></div>
-          <p class="weak__hint">Из теста на динамометре или с рукоятью: вес (кг) × 9,8 × плечо (м). Например, 6 кг на рукояти в 20 см от запястья — это 6 × 9,8 × 0,2 ≈ 12 Н·м. Хват — просто показание кистевого динамометра в кг, он нужен для схватки. Корпус — в ньютонах (кг × 9,8): с какой силой ты удержишь плечо, если его тянут вперёд, вверх или вбок.</p>
-          <div class="weak__buttons">
-            <button class="chip" id="weak-reset" type="button">Типичные</button>
-            <button class="chip chip--accent" type="submit">Сохранить</button>
-          </div>
-        </form>
+        <button class="chip" id="weak-edit" type="button">Мои веса и максимумы</button>
         <p class="card__note card__note--plain">
           Момент силы на каждом суставе против максимума этого движения — по механике модели в текущей фазе
           повтора. Локоть стоит на подушке, и она берёт на себя, сколько может; остальное держат плечо и
           корпус. Совместная работа мышц не учитывается: это оценка, где цепь рвётся первой.
         </p>
+      </section>
+
+      <section class="card" id="maxima-card" aria-labelledby="maxima-title" hidden>
+        <button class="card__close" id="maxima-close" type="button" aria-label="Закрыть">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" /></svg>
+        </button>
+        <p class="card__latin">Из тренажёра — в максимумы модели</p>
+        <h2 class="card__name" id="maxima-title">Веса и максимумы</h2>
+        <div class="seg seg--tabs mx__who" id="maxima-who" role="radiogroup" aria-label="Чьи максимумы">
+          <button type="button" role="radio" data-who="me" aria-checked="true">Мои</button>
+          <button type="button" role="radio" data-who="opp" aria-checked="false">Соперника</button>
+        </div>
+        <p class="weak__source" id="maxima-note"></p>
+        <form class="mx__form" id="maxima-form">
+          <div class="mx__list" id="maxima-list"></div>
+          <p class="weak__hint">
+            Вес — сколько поднимаешь в этом упражнении, и за сколько повторов: из них считается разовый
+            максимум. Рычаг — как далеко от сустава идёт трос или груз; по умолчанию он взят из модели, поменяй,
+            если твой снаряд другой. Модель считает статическое усилие, а подъём — движение, поэтому максимумы
+            из зала немного занижены, но у всех движений одинаково.
+          </p>
+          <div class="weak__buttons">
+            <button class="chip" id="maxima-reset" type="button">Типичные</button>
+            <button class="chip chip--accent" type="submit">Сохранить</button>
+          </div>
+        </form>
       </section>
     </div>
     <script type="module" src="./src/main.js"></script>

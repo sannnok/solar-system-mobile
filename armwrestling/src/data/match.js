@@ -201,11 +201,14 @@ export const PROFILES = [
   { id: 'toproller', label: 'Верховик', scale: { radialDev: 1.6, pronation: 1.5, wristFlex: 1.3, wristExt: 1.2, grip: 1.3 } },
   { id: 'hooker', label: 'Крюковой', scale: { elbowFlex: 1.4, supination: 1.4, wristFlex: 1.3, shoulderIR: 1.4 } },
   { id: 'stronger', label: 'Сильнее на 30%', all: 1.3 },
+  { id: 'custom', label: 'Мой соперник' },
 ];
 
-export function profileCaps(id, mine) {
+/** The opponent's maxima for a profile; `custom` is the one the athlete entered for a real opponent. */
+export function profileCaps(id, mine, custom = null) {
   const p = PROFILES.find((x) => x.id === id) ?? PROFILES[0];
   if (p.id === 'same') return { ...mine };
+  if (p.id === 'custom') return { ...TYPICAL, ...(custom ?? {}) };
   if (p.all) return Object.fromEntries(Object.entries(mine).map(([k, v]) => [k, v * p.all]));
   const base = { ...TYPICAL };
   for (const [k, f] of Object.entries(p.scale ?? {})) base[k] *= f;
@@ -536,6 +539,34 @@ export class MatchSolver {
       me: links(perMe, capsMe, fingers.me, padMe, s),
       opp: links(perOpp, capsOpp, fingers.opp, padOpp, s),
     };
+  }
+
+  /**
+   * What I would need to win: the smallest rise in my maxima, link by link,
+   * that lets me hold the force the opponent breaks at (and a `target` margin
+   * on top). Everything is linear in the force, so a link that is at k × 100%
+   * there needs k times its maximum. The pad and the trunk share their load
+   * by how strong each link is, so after raising them the lock is solved again
+   * and anything still short is raised too. The opponent is left as he is.
+   * Returns [{ action, from, to }] (the action's own units), largest first,
+   * and the result with the raised maxima.
+   */
+  needs(settings, { target = 0.031, rounds = 6 } = {}) {
+    const start = { ...TYPICAL, ...settings.capsMe };
+    const caps = { ...start };
+    let result = this.solve({ ...settings, capsMe: caps });
+    for (let i = 0; i < rounds && result.margin < target; i++) {
+      const k = (result.sOpp * (1 + target)) / result.newtons; // from the solved force to the one I must hold
+      for (const d of result.me) {
+        const need = d.share * k;
+        if (need > 1) caps[d.action.id] = (caps[d.action.id] ?? d.action.typical) * need * 1.002;
+      }
+      result = this.solve({ ...settings, capsMe: caps });
+    }
+    const list = ACTIONS.filter((a) => caps[a.id] > start[a.id] * 1.0001)
+      .map((action) => ({ action, from: start[action.id], to: caps[action.id] }))
+      .sort((a, b) => b.to / b.from - a.to / a.from);
+    return { list, result };
   }
 
   /**
