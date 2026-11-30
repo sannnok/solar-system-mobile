@@ -106,6 +106,7 @@ def main(folder, target):
         ("Чего не хватает — какие звенья и на сколько поднять, чтобы выиграть (+3%), в кг теста.", BASE),
         ("Размеры — как меняется схватка, если у тебя длиннее плечо, предплечье или кисть при тех же максимумах.", BASE),
         ("Упражнения — каждое упражнение по фазам повтора при 10 кг: позы, нагрузки на звенья, подушка.", BASE),
+        ("Плечи рычага, Силы мышц, Подгонка мышц — черновой слой мышц: плечо рычага каждой мышцы по позам, силы после подгонки и насколько они дают максимумы движений.", BASE),
         ("Столбцы — словарь всех столбцов с единицами.", BASE),
         ("", BASE),
         ("Как устроена модель и литература — armwrestling/BIOMECHANICS.md в репозитории.", BASE),
@@ -175,6 +176,9 @@ def main(folder, target):
 
     h, rows = read(folder, "sizes")
     sheet(wb, "Размеры", h, rows, formats={"margin": "0.0%"})
+    for name, title in (("moment_arms", "Плечи рычага"), ("muscle_strengths", "Силы мышц"), ("muscle_fit", "Подгонка мышц")):
+        h, rows = read(folder, name)
+        sheet(wb, title, h, rows, formats={"ratio": "0%"})
     h, rows = read(folder, "exercises")
     shares = {c: "0%" for c in h if c.startswith("share_")}
     sheet(wb, "Упражнения", h, rows, formats=shares, freeze="E2")
