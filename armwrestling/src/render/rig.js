@@ -38,6 +38,22 @@
  *   digits   'Dd.p': phalanx p of digit d (0 index … 3 little finger, 4 the
  *            thumb, whose phalanx 0 is its metacarpal), +Y along the bone from
  *            its base. Hand muscles insert here, so they follow the grip.
+ *
+ * A muscle path may wrap a joint: ['W', { at, r, side, y }] between two of its
+ * points (resolvePath). The path then runs from the point before to a cylinder
+ * round the joint's axis, along it and on to the point after — the shortest
+ * way round on the given side, as the wrapping surfaces of musculoskeletal
+ * models do (OpenSim, Holzbaur et al., 2005). While wrapped, the muscle's
+ * moment arm about that axis is the cylinder's radius, whatever the angle;
+ * a straight line would cut through the joint and turn a flexor into an
+ * extensor as the elbow bends. A wrap needs a fixed point on each side.
+ *   at 'elbow'   the elbow's axis through its centre; side +1 the flexors'
+ *                (into the bend), −1 the extensors' (over the olecranon).
+ *   at 'radius'  the forearm's rotation axis, y dm along it from the radial
+ *                head; side is a forearm-local direction across the axis.
+ *   at 'wrist'   the wrist's flexion axis through its centre; side +1 the
+ *                palm's (the carpal tunnel), −1 the back's (the extensor
+ *                retinaculum).
  */
 
 import * as THREE from 'three';
@@ -118,6 +134,7 @@ const _v = new THREE.Vector3();
 const _hv = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _c = new THREE.Vector3();
+const _w = { c: new THREE.Vector3(), axis: new THREE.Vector3(), e1: new THREE.Vector3(), e2: new THREE.Vector3(), t: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3() };
 
 /** The humerus's orientation in the body frame: swung by flexion and horizontal adduction, turned about its own axis. */
 function humerus(p, target) {
@@ -143,6 +160,15 @@ export function withBody(pose, upperLen = UPPER_LEN) {
   if (pose.bx !== undefined && pose.sflex !== undefined && pose.hadd !== undefined) return pose;
   const full = { sflex: 0, hadd: 0, ...pose };
   return pose.bx === undefined ? { ...full, ...bodyOffset(full, upperLen) } : full;
+}
+
+/** A muscle's points as the rig resolves them (Rig.resolvePath): a wrap is three slots. */
+export function musclePoints(def) {
+  return def.pts.flatMap(([frame, p, out]) =>
+    frame === 'W'
+      ? [{ wrap: p }, { wrap: p }, { wrap: p }]
+      : [{ frame, local: new THREE.Vector3(...p), out: out ? new THREE.Vector3(...out).normalize() : null }],
+  );
 }
 
 export class Rig {
@@ -320,6 +346,113 @@ export class Rig {
       default:
         throw new Error(`Unknown frame ${frame}`);
     }
+  }
+
+  /**
+   * A muscle path in world space. `points` are { frame, local, out } or
+   * { wrap } — each wrap three slots long, between two fixed points. Fills P
+   * (and O, the outward directions, when given) and returns the length, dm.
+   */
+  resolvePath(points, P, O = null) {
+    const n = points.length;
+    for (let k = 0; k < n; k++) {
+      const pt = points[k];
+      if (pt.wrap) continue;
+      this.pointToWorld(pt.frame, pt.local, P[k]);
+      if (!O) continue;
+      if (pt.out) this.directionToWorld(pt.frame, pt.local, pt.out, O[k]);
+      else this.outwardToWorld(pt.frame, pt.local, O[k]);
+    }
+    let length = 0;
+    let k = 0;
+    while (k < n - 1) {
+      if (points[k + 1].wrap) {
+        length += this.#wrap(points[k + 1].wrap, P[k], P[k + 4], P, O, k + 1);
+        k += 4;
+      } else {
+        length += P[k].distanceTo(P[k + 1]);
+        k += 1;
+      }
+    }
+    return length;
+  }
+
+  /**
+   * The wrap of one path segment A→B round a joint (see the note at the top):
+   * fills the three slots from `at` with where it touches, the middle of its
+   * arc and where it leaves (or three points along the straight line when it
+   * clears the cylinder), and returns the segment's length, dm.
+   */
+  #wrap(spec, A, B, P, O, at) {
+    const C = _w.c;
+    const axis = _w.axis;
+    const e1 = _w.e1;
+    if (spec.at === 'elbow') {
+      this.forearm.getWorldPosition(C);
+      axis.set(1, 0, 0).transformDirection(this.upper.matrixWorld);
+      const toShoulder = _w.t.set(0, -1, 0).transformDirection(this.upper.matrixWorld);
+      e1.set(0, 1, 0).transformDirection(this.forearm.matrixWorld).add(toShoulder).multiplyScalar(spec.side);
+    } else if (spec.at === 'wrist') {
+      // Flexion turns the hand about the distal frame's z; the palm's side is −x,
+      // halfway between the forearm's and the hand's.
+      this.hand.getWorldPosition(C);
+      axis.set(0, 0, 1).transformDirection(this.distal.matrixWorld);
+      const palm = _w.t.set(-1, 0, 0).transformDirection(this.hand.matrixWorld);
+      e1.set(-1, 0, 0).transformDirection(this.distal.matrixWorld).add(palm).multiplyScalar(spec.side);
+    } else {
+      C.copy(this.pronAxis).multiplyScalar((spec.y ?? 0) * this.k.forearm).add(this.radialHead).applyMatrix4(this.forearm.matrixWorld);
+      axis.copy(this.pronAxis).transformDirection(this.forearm.matrixWorld);
+      e1.set(...spec.side).transformDirection(this.forearm.matrixWorld);
+    }
+    e1.addScaledVector(axis, -e1.dot(axis)).normalize();
+    const e2 = _w.e2.crossVectors(axis, e1);
+    const a = _w.a.subVectors(A, C);
+    const b = _w.b.subVectors(B, C);
+    const ha = a.dot(axis);
+    const hb = b.dot(axis);
+    const px = a.dot(e1);
+    const py = a.dot(e2);
+    const qx = b.dot(e1);
+    const qy = b.dot(e2);
+    const r = spec.r;
+    const dp = Math.hypot(px, py);
+    const dq = Math.hypot(qx, qy);
+    const straight = () => {
+      for (let i = 0; i < 3; i++) {
+        P[at + i].lerpVectors(A, B, (i + 1) / 4);
+        if (O) O[at + i].copy(e1);
+      }
+      return A.distanceTo(B);
+    };
+    if (dp <= r || dq <= r) return straight();
+    // Angles round the axis are read from +e1 and cut along −e1: that side is
+    // bone, and the path never crosses it. Round the +e1 side from P's angle to
+    // Q's, the path touches only if the gap between them is wider than the two
+    // tangents take up; otherwise the cylinder does not block it.
+    const fp = Math.atan2(py, px);
+    const fq = Math.atan2(qy, qx);
+    const dir = fq < fp ? -1 : 1;
+    const ap = Math.acos(r / dp);
+    const arc = dir * (fq - fp) - ap - Math.acos(r / dq);
+    if (arc <= 0) return straight();
+    const tp = fp + dir * ap;
+    const lp = Math.sqrt(dp * dp - r * r);
+    const lq = Math.sqrt(dq * dq - r * r);
+    const flat = lp + r * arc + lq;
+    const rise = hb - ha;
+    const put = (i, angle, along) => {
+      const h = ha + rise * (along / flat);
+      P[at + i]
+        .copy(C)
+        .addScaledVector(e1, r * Math.cos(angle))
+        .addScaledVector(e2, r * Math.sin(angle))
+        .addScaledVector(axis, h);
+      if (O) O[at + i].copy(e1).multiplyScalar(Math.cos(angle)).addScaledVector(e2, Math.sin(angle));
+    };
+    put(0, tp, lp);
+    put(1, tp + (dir * arc) / 2, lp + (r * arc) / 2);
+    put(2, tp + dir * arc, lp + r * arc);
+    return Math.hypot(flat, rise);
   }
 
   /** Which way is "out of the limb" at that point — muscles flatten against it. */

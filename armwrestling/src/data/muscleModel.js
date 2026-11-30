@@ -9,10 +9,13 @@
  *   strengths  a prior strength per muscle, N (STRENGTH, the order of the
  *              upper-limb models' values — Holzbaur et al., 2005 — to be
  *              checked against the original), then scaled by group so that,
- *              at a neutral test pose, each action's maximum comes out as the
- *              athlete's own (calibrate). A muscle belongs to the group of the
- *              action it is tested by; it still helps in every other action
- *              its path gives it a moment arm for.
+ *              at a neutral test pose, each action's test comes out as the
+ *              athlete's own maximum (calibrate). A test drives one joint with
+ *              every other one held still, by the same linear programme as the
+ *              match, so a muscle that turns two joints is only as useful in a
+ *              test as its partners can cancel its other action. A muscle
+ *              belongs to the group of the action it is tested by; it still
+ *              helps in every other action its line gives it a moment arm for.
  *   sharing    the joints' torques must be met exactly by the muscles; how
  *              hard each works is chosen so that the hardest-working one works
  *              as little as possible — the min/max criterion (Rasmussen et al.,
@@ -25,6 +28,7 @@
  */
 
 import * as THREE from 'three';
+import { musclePoints } from '../render/rig.js';
 import { MUSCLES } from './anatomy.js';
 import { linprog } from './lp.js';
 import { BODY_COORDS, PAD_FRICTION } from './mechanics.js';
@@ -44,7 +48,8 @@ export const SHOULDER_HELD = ['ir', 'sflex', 'hadd'];
 /**
  * Prior strength (maximum isometric force, N) and the action that calibrates
  * each muscle. Orders of magnitude; the calibration fixes each group's total,
- * these only split it.
+ * these only split it. Every arm action has a group, so every test is met:
+ * the ECU, the wrist's main ulnar deviator, carries ulnar deviation.
  */
 export const STRENGTH = {
   biceps: { f0: 1060, group: 'elbowFlex' },
@@ -60,27 +65,28 @@ export const STRENGTH = {
   fdp: { f0: 700, group: 'wristFlex' },
   ecrl: { f0: 340, group: 'wristExt' },
   ecrb: { f0: 250, group: 'wristExt' },
-  ecu: { f0: 190, group: 'wristExt' },
+  ecu: { f0: 190, group: 'ulnarDev' },
   ed: { f0: 180, group: 'wristExt' },
   apl: { f0: 120, group: 'radialDev' },
 };
 export const MODEL_MUSCLES = MUSCLES.filter((m) => STRENGTH[m.id]);
-const PATHS = MODEL_MUSCLES.map((m) => ({ id: m.id, pts: m.pts.map(([frame, p]) => [frame, new THREE.Vector3(...p)]) }));
+// Each muscle pulls along its line of action, wraps included (anatomy.js `line`).
+const PATHS = MODEL_MUSCLES.map((m) => {
+  const points = musclePoints({ pts: m.line ?? m.pts });
+  return { id: m.id, points, P: points.map(() => new THREE.Vector3()) };
+});
 const REST = { pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, sflex: 0, hadd: 0, grip: 0.95 };
 const EPS = 1e-3;
 const DM = 0.1;
-const _a = new THREE.Vector3();
-const _b = new THREE.Vector3();
 
+/** A muscle's length along its path, wraps over the joints included (Rig.resolvePath). */
 function pathLength(rig, path) {
-  let length = 0;
-  rig.pointToWorld(path.pts[0][0], path.pts[0][1], _a);
-  for (let i = 1; i < path.pts.length; i++) {
-    rig.pointToWorld(path.pts[i][0], path.pts[i][1], _b);
-    length += _a.distanceTo(_b);
-    _a.copy(_b);
-  }
-  return length;
+  return rig.resolvePath(path.points, path.P);
+}
+
+/** One model muscle's length along its line, dm, at the rig's current pose. */
+export function pathLengthOf(rig, id) {
+  return pathLength(rig, PATHS.find((p) => p.id === id));
 }
 
 /**
@@ -109,51 +115,73 @@ const GROUPS = [...new Set(Object.values(STRENGTH).map((s) => s.group))];
 const cache = new Map();
 
 /**
- * Each muscle's strength for an athlete, N: the priors scaled by group so the
- * actions' maxima at the neutral test pose come out as close to `caps` as the
- * shared muscles allow (least relative error, a linear programme). Returns
- * the strengths and, per action, the maximum the muscles give against the
- * one entered.
+ * The most the muscles turn the arm in a combined direction: `dir` gives the
+ * moment wanted on some muscle coordinates (N·m per unit of it), every other
+ * muscle coordinate is held still (no net moment) — a muscle that also turns
+ * another joint needs a partner to cancel that. Returns the largest scale λ
+ * for which λ·dir is reachable. A linear programme over the activations.
+ */
+export function combinedMax(arms, strengths, dir) {
+  const ids = MODEL_MUSCLES.map((m) => m.id);
+  const n = ids.length + 1; // activations, λ
+  const rows = [];
+  const rhs = [];
+  for (const q of MUSCLE_COORDS) {
+    for (const sign of [1, -1]) {
+      const r = ids.map((id) => sign * arms[id][q] * strengths[id]);
+      r.push(-sign * (dir[q] ?? 0));
+      rows.push(r);
+      rhs.push(0);
+    }
+  }
+  ids.forEach((_, i) => {
+    const r = new Array(n).fill(0);
+    r[i] = 1;
+    rows.push(r);
+    rhs.push(1);
+  });
+  const cost = new Array(n).fill(0);
+  cost[n - 1] = -1;
+  const x = linprog(cost, rows, rhs);
+  return x ? x[n - 1] : 0;
+}
+
+/** An action's test, N·m: its own coordinate as hard as the muscles can, the rest held still. */
+const testMax = (arms, strengths, action) => combinedMax(arms, strengths, { [action.joint]: action.sign });
+
+/** Rounds of the calibration's fixed point; it settles to 0.01% in well under this. */
+const CAL_ROUNDS = 60;
+
+/**
+ * Each muscle's strength for an athlete, N: the priors scaled by group until
+ * each group's own action, tested as testMax does, comes out as the athlete's
+ * maximum (`caps`). The groups share muscles, so this is a fixed point: scale
+ * each group by how far its test falls short, test again. Returns the
+ * strengths and, per action, the maximum the muscles give against the one
+ * entered — ulnar deviation has no group of its own, so it is what it comes to.
  */
 export function calibrate(rig, caps) {
   const key = JSON.stringify([rig.size, ARM_ACTIONS.map((a) => caps[a.id] ?? a.typical)]);
   if (cache.has(key)) return cache.get(key);
   const arms = momentArms(rig, REST);
-  const reach = (a, group) =>
-    MODEL_MUSCLES.filter((m) => STRENGTH[m.id].group === group).reduce((sum, m) => sum + Math.max(0, a.sign * arms[m.id][a.joint]) * STRENGTH[m.id].f0, 0);
-  // x = [scale per group, over per action, under per action]
-  const G = GROUPS.length;
-  const A = ARM_ACTIONS.length;
-  const n = G + 2 * A;
-  const rows = [];
-  const rhs = [];
-  ARM_ACTIONS.forEach((a, i) => {
-    const target = caps[a.id] ?? a.typical;
-    const row = GROUPS.map((g) => reach(a, g));
-    for (const sign of [1, -1]) {
-      const r = new Array(n).fill(0);
-      row.forEach((v, j) => (r[j] = sign * v));
-      r[G + i] = -sign; // over
-      r[G + A + i] = sign; // under
-      rows.push(r);
-      rhs.push(sign * target);
+  const want = Object.fromEntries(ARM_ACTIONS.map((a) => [a.id, caps[a.id] ?? a.typical]));
+  const scale = Object.fromEntries(GROUPS.map((g) => [g, 1]));
+  const strengthsOf = () => Object.fromEntries(MODEL_MUSCLES.map((m) => [m.id, STRENGTH[m.id].f0 * scale[STRENGTH[m.id].group]]));
+  const tests = (strengths) => Object.fromEntries(ARM_ACTIONS.map((a) => [a.id, testMax(arms, strengths, a)]));
+  let strengths = strengthsOf();
+  for (let round = 0; round < CAL_ROUNDS; round++) {
+    const got = tests(strengths);
+    let worst = 0;
+    for (const g of GROUPS) {
+      const ratio = want[g] / Math.max(got[g], 1e-9);
+      scale[g] *= ratio;
+      worst = Math.max(worst, Math.abs(ratio - 1));
     }
-  });
-  const cost = new Array(n).fill(0);
-  ARM_ACTIONS.forEach((a, i) => {
-    const target = caps[a.id] ?? a.typical;
-    cost[G + i] = 1 / target;
-    cost[G + A + i] = 1 / target;
-  });
-  const x = linprog(cost, rows, rhs) ?? new Array(n).fill(1);
-  const scale = Object.fromEntries(GROUPS.map((g, j) => [g, x[j]]));
-  const strengths = Object.fromEntries(MODEL_MUSCLES.map((m) => [m.id, STRENGTH[m.id].f0 * scale[STRENGTH[m.id].group]]));
-  const fit = Object.fromEntries(
-    ARM_ACTIONS.map((a) => {
-      const got = MODEL_MUSCLES.reduce((sum, m) => sum + Math.max(0, a.sign * arms[m.id][a.joint]) * strengths[m.id], 0);
-      return [a.id, { got, want: caps[a.id] ?? a.typical }];
-    }),
-  );
+    strengths = strengthsOf();
+    if (worst < 1e-4) break;
+  }
+  const got = tests(strengths);
+  const fit = Object.fromEntries(ARM_ACTIONS.map((a) => [a.id, { got: got[a.id], want: want[a.id] }]));
   const out = { strengths, fit, scale };
   cache.set(key, out);
   if (cache.size > 64) cache.delete(cache.keys().next().value);

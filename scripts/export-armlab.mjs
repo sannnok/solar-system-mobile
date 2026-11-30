@@ -235,6 +235,11 @@ const matchCols = [
   ['limit_opp_N', 'Н', 'масштаб s, который держит соперник'],
   ['first_me', '', 'первое звено, которое сдаётся у тебя'],
   ['first_opp', '', 'первое звено у соперника'],
+  ['muscle_margin', 'доля', 'модель мышц (черновик): перевес, когда замок держат мышцы, общие для нескольких суставов, а не независимые максимумы движений'],
+  ['muscle_limit_me_N', 'Н', 'модель мышц: масштаб s, который держишь ты'],
+  ['muscle_limit_opp_N', 'Н', 'модель мышц: масштаб s соперника'],
+  ['muscle_first_me', '', 'модель мышц: что у тебя на пределе первым — мышцы (100%) или звенья плеча, корпуса и хвата'],
+  ['muscle_first_opp', '', 'то же у соперника'],
   ['lock_gap_cm', 'см', 'невязка замка'],
   ['lock_facing', '', 'насколько ладони напротив (1 — точно)'],
   ['lock_rotation_deg', '°', 'средняя ротация предплечий в замке'],
@@ -265,8 +270,14 @@ const matchCols = [
   ...ids.map((id) => [`opp_share_${id}`, 'доля', `доля максимума соперника`]),
 ];
 const rows = [];
+// What is at its limit first in the muscle model: muscles at 100%, then the links on action maxima.
+const atLimit = (side) =>
+  side
+    ? [...Object.entries(side.activations).filter(([, a]) => a > 0.99).map(([id]) => id), ...side.links.filter((l) => l.share > 0.99).map((l) => l.id)].join(' ')
+    : '';
 const row = (settings, meta) => {
   const [lo, res, hi] = [0.4, 0.5, 0.6].map((split) => solver.solve({ ...settings, split }));
+  const mm = solver.muscles(res, settings);
   const link = (list, id, key) => {
     const d = list.find((x) => x.action.id === id);
     return d ? r(d[key], 5) : 0;
@@ -297,6 +308,11 @@ const row = (settings, meta) => {
     r(res.sOpp, 2),
     res.me[0].action.id,
     res.opp[0].action.id,
+    mm.margin == null ? '' : r(mm.margin, 5),
+    mm.me ? r(mm.me.limit, 2) : '',
+    mm.opp ? r(mm.opp.limit, 2) : '',
+    atLimit(mm.me),
+    atLimit(mm.opp),
     r(res.mismatch * 10, 4),
     r(res.facing, 5),
     r(res.rotation, 2),
@@ -393,7 +409,23 @@ table(
 const MM = await import(src('data/muscleModel.js'));
 const armRig = new Rig({ probe: true });
 const DEGR = Math.PI / 180;
-const POSES = { neutral: {}, elbow_plus30: { elbow: 30 * DEGR }, elbow_minus30: { elbow: -30 * DEGR }, pron_plus40: { pron: 40 * DEGR }, pron_minus40: { pron: -40 * DEGR }, flex_plus40: { flex: 40 * DEGR }, flex_minus40: { flex: -40 * DEGR } };
+const POSES = {
+  neutral: {},
+  elbow_minus60: { elbow: -60 * DEGR },
+  elbow_minus30: { elbow: -30 * DEGR },
+  elbow_plus30: { elbow: 30 * DEGR },
+  elbow_plus45: { elbow: 45 * DEGR },
+  pron_minus80: { pron: -80 * DEGR },
+  pron_minus40: { pron: -40 * DEGR },
+  pron_plus40: { pron: 40 * DEGR },
+  pron_plus80: { pron: 80 * DEGR },
+  flex_minus60: { flex: -60 * DEGR },
+  flex_minus30: { flex: -30 * DEGR },
+  flex_plus30: { flex: 30 * DEGR },
+  flex_plus60: { flex: 60 * DEGR },
+  dev_minus30: { dev: -30 * DEGR },
+  dev_plus25: { dev: 25 * DEGR },
+};
 const armRows = [];
 for (const [poseName, pose] of Object.entries(POSES)) {
   const arms = MM.momentArms(armRig, pose);
@@ -402,10 +434,10 @@ for (const [poseName, pose] of Object.entries(POSES)) {
 table(
   'moment_arms',
   [
-    ['pose', '', 'поза: neutral или изменённый угол (elbow ±30°, pron ±40°, flex ±40°)'],
+    ['pose', '', 'поза: neutral (локоть 106° сгибания, предплечье нейтрально) или один угол изменён (elbow −60…+45, pron ±40/80, flex ±30/60, dev −30/+25)'],
     ['muscle', '', 'мышца'],
     ['coordinate', '', 'сустав: pron, flex, dev, elbow'],
-    ['arm_cm', 'см', 'плечо рычага из пути мышцы, −∂l/∂q: + тянет координату вверх; пути не огибают суставы, на сгибе локтя знак у сгибателей неверен'],
+    ['arm_cm', 'см', 'плечо рычага из линии действия мышцы, −∂l/∂q: + тянет координату вверх; линии огибают локоть, лучевую кость и запястье'],
   ],
   armRows,
 );
@@ -424,11 +456,41 @@ table(
   'muscle_fit',
   [
     ['action', '', 'движение'],
-    ['muscles_Nm', 'Н·м', 'максимум, который дают мышцы в нейтральной позе'],
+    ['muscles_Nm', 'Н·м', 'тест в нейтральной позе: свой сустав на пределе, остальные удержаны'],
     ['entered_Nm', 'Н·м', 'типичный максимум движения'],
     ['ratio', 'доля', 'muscles / entered'],
   ],
   Object.entries(cal.fit).map(([a, f]) => [a, r(f.got, 2), f.want, r(f.got / f.want, 4)]),
+);
+
+// The wrist's strength in every direction of flexion × deviation, the muscles
+// against the box of the separate maxima: what a dynamometer at an angle checks.
+const envRows = [];
+const ENV_POSES = { neutral: {}, hook: { flex: 28 * DEGR, dev: -4 * DEGR, pron: -30 * DEGR }, top: { flex: 5 * DEGR, dev: 14 * DEGR, pron: 5 * DEGR } };
+for (const [poseName, pose] of Object.entries(ENV_POSES)) {
+  const arms = MM.momentArms(armRig, pose);
+  for (let deg = 0; deg < 360; deg += 15) {
+    const c = Math.cos(deg * DEGR);
+    const sn = Math.sin(deg * DEGR);
+    const muscles = MM.combinedMax(arms, cal.strengths, { flex: c, dev: sn });
+    const F = c >= 0 ? TYPICAL.wristFlex : TYPICAL.wristExt;
+    const R = sn >= 0 ? TYPICAL.radialDev : TYPICAL.ulnarDev;
+    const box = Math.min(Math.abs(c) > 1e-9 ? F / Math.abs(c) : Infinity, Math.abs(sn) > 1e-9 ? R / Math.abs(sn) : Infinity);
+    envRows.push([poseName, deg, r(c, 4), r(sn, 4), r(muscles, 3), r(box, 3), r(muscles / box, 4)]);
+  }
+}
+table(
+  'wrist_envelope',
+  [
+    ['pose', '', 'поза кисти: neutral; hook (сгибание 28°, локтевая 4°, супинация 30°); top (сгибание 5°, лучевая 14°, пронация 5°)'],
+    ['direction_deg', '°', 'направление момента: 0 сгибание, 90 подъём на лучевую, 180 разгибание, 270 к мизинцу'],
+    ['flex_part', '', 'доля сгибания в направлении (cos)'],
+    ['dev_part', '', 'доля лучевого отведения (sin)'],
+    ['muscles_Nm', 'Н·м', 'модель мышц: наибольший момент в этом направлении, предплечье и локоть удержаны'],
+    ['box_Nm', 'Н·м', 'модель движений: независимые типичные максимумы сгибания/разгибания и отведения («коробка»)'],
+    ['ratio', 'доля', 'muscles / box: меньше 1 — общие мышцы не дают сложить максимумы'],
+  ],
+  envRows,
 );
 
 // ── arm lengths: mine changed, the opponent's the rig's own ──────────────────
@@ -454,6 +516,11 @@ table(
     ['elbows_cm', 'см', 'расстояние между локтями: растёт с суммой длин предплечья и кисти'],
     ['first_me', '', 'первое звено у тебя'],
     ['first_opp', '', 'первое звено у соперника'],
+  ['muscle_margin', 'доля', 'модель мышц (черновик): перевес, когда замок держат мышцы, общие для нескольких суставов, а не независимые максимумы движений'],
+  ['muscle_limit_me_N', 'Н', 'модель мышц: масштаб s, который держишь ты'],
+  ['muscle_limit_opp_N', 'Н', 'модель мышц: масштаб s соперника'],
+  ['muscle_first_me', '', 'модель мышц: что у тебя на пределе первым — мышцы (100%) или звенья плеча, корпуса и хвата'],
+  ['muscle_first_opp', '', 'то же у соперника'],
   ],
   sizeRows,
 );

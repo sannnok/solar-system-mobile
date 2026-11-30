@@ -919,6 +919,17 @@ button {
   color: #f2b45a;
 }
 
+.match__muscles {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+}
+
+.match__muscles.is-open {
+  color: #f2b45a;
+}
+
 .match__need-text {
   margin: 4px 0 0;
   font-size: 12px;

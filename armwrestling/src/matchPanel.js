@@ -58,6 +58,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
     zones: $('m-zones'),
     need: $('m-need'),
     range: $('m-range'),
+    muscles: $('m-muscles'),
     profile: $('m-profile'),
   };
   picker($('m-me'), techniques, initial.me, (id) => on.change({ me: id }));
@@ -175,6 +176,25 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       el.range.title =
         'Каким был бы перевес, если направление нагрузки в замке задаёт больше соперник или ты (40/60 вместо поровну). ' +
         'Если вилка проходит через ноль, модель победителя не определяет — нужна проверка на видео.';
+    },
+
+    /**
+     * The muscle model's verdict (data/muscleModel.js), a draft beside the
+     * main one: `margin` mine over his, `mine` the names of my muscles at the
+     * limit, `agrees` whether it picks the same winner as the main verdict.
+     */
+    renderMuscles({ margin, mine, agrees }) {
+      if (margin == null) {
+        el.muscles.textContent = '';
+        return;
+      }
+      const verdict = Math.abs(margin) < 0.005 ? 'ничья' : margin > 0 ? `ты +${pct(margin)}` : `тебе не хватает ${pct(1 / (1 + margin) - 1)}`;
+      el.muscles.classList.toggle('is-open', !agrees);
+      // One line where it fits: the sheet must leave both elbows in frame.
+      el.muscles.textContent = `По мышцам (черновик): ${verdict}${agrees ? '' : ' — расходится'} · у тебя упираются ${mine.join(', ').toLowerCase()}`;
+      el.muscles.title =
+        'Та же схватка, но держат её мышцы, а не независимые максимумы движений: одна мышца работает на несколько суставов, ' +
+        'и её плечо рычага меняется с позой. Зависимость силы мышцы от её длины пока не учтена; где модели расходятся, нужна проверка динамометром.';
     },
 
     /** Show a profile as chosen (after the opponent's maxima are saved). */

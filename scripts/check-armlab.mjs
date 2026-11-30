@@ -418,7 +418,9 @@ expect(longUpper < 0.01, 'Длина плеча на исход почти не 
 // ── the muscle layer (armwrestling/src/data/muscleModel.js): a draft, not shown in the app ──
 console.log('\nМышцы (черновик)');
 const MM = await import('../armwrestling/src/data/muscleModel.js');
+const { MODEL: MATCH_MODEL } = await import('../armwrestling/src/data/match.js');
 const muscleRig = new Rig({ probe: true });
+const DEG = Math.PI / 180;
 // Textbook actions of the forearm's and wrist's muscles: + drives the coordinate up.
 const ANATOMY_SIGNS = {
   biceps: { elbow: 1, pron: -1 },
@@ -438,22 +440,127 @@ const ANATOMY_SIGNS = {
   ed: { flex: -1 },
   apl: { dev: 1 },
 };
-const signsWrong = (pose) => {
+const signsWrong = (pose, skip = () => false) => {
   const arms = MM.momentArms(muscleRig, pose);
   const wrong = [];
-  for (const [m, qs] of Object.entries(ANATOMY_SIGNS)) for (const [q, sign] of Object.entries(qs)) if (arms[m][q] * sign <= 0) wrong.push(`${m}.${q}`);
+  for (const [m, qs] of Object.entries(ANATOMY_SIGNS)) for (const [q, sign] of Object.entries(qs)) if (!skip(m, q) && arms[m][q] * sign <= 0) wrong.push(`${m}.${q}`);
   return wrong;
 };
 const neutralWrong = signsWrong({});
 expect(neutralWrong.length === 0, 'В нейтральной позе каждая мышца предплечья и кисти тянет туда, куда по анатомии', neutralWrong.join(', ') || `${Object.values(ANATOMY_SIGNS).reduce((n, qs) => n + Object.keys(qs).length, 0)} действие`);
-const cal = MM.calibrate(muscleRig, TYPICAL);
-const matched = ['elbowExt', 'supination', 'pronation', 'wristFlex', 'wristExt', 'radialDev'];
-const worstFit = Math.max(...matched.map((a) => Math.abs(cal.fit[a].got / cal.fit[a].want - 1)));
+
+// Lines of action wrap the joints, so no flexor turns extensor as the joint moves. The
+// ranges: the elbow and forearm to their limits; the wrist to its limits along each axis
+// and, combined, from ulnar deviation 15° to radial 20° (the lock stays within −7…+18°).
+// Past that, in full flexion, the FCU line folds over the pisiform and the FCR loses its
+// radial arm — corners beyond the wrist's own combined range.
+// The biceps stops supinating at full supination (Weir, 2010), so there it is checked apart.
+const L = MATCH_MODEL.lock.LIMITS;
+const elbowGrid = [L.elbow[0], -30 * DEG, 0, 25 * DEG, L.elbow[1]];
+const pronGrid = [-80, -40, 0, 40, 80].map((d) => d * DEG);
+const signPoses = [];
+for (const elbow of elbowGrid) for (const pron of pronGrid) signPoses.push({ elbow, pron });
+for (const flex of [-60, -30, 0, 30, 60]) for (const dev of [-15, 0, 20]) for (const pron of [-40, 0, 40]) signPoses.push({ flex: flex * DEG, dev: dev * DEG, pron: pron * DEG });
+for (const dev of [L.dev[0], -20 * DEG, 20 * DEG, L.dev[1]]) signPoses.push({ dev });
+const rangeWrong = new Set();
+for (const pose of signPoses) {
+  const fullSupination = pose.pron !== undefined && pose.pron < -70 * DEG;
+  for (const w of signsWrong(pose, (m, q) => fullSupination && m === 'biceps' && q === 'pron')) rangeWrong.add(w);
+}
 expect(
-  worstFit < 0.02,
-  'Силы мышц подобраны под максимумы движений: разгибание локтя, ротация предплечья, сгибание, разгибание и подъём кисти совпадают',
-  `сгибание локтя ${Math.round((cal.fit.elbowFlex.got / cal.fit.elbowFlex.want) * 100)}%, отведение к мизинцу ${Math.round((cal.fit.ulnarDev.got / cal.fit.ulnarDev.want) * 100)}% — у них общие мышцы с другими движениями`,
+  rangeWrong.size === 0,
+  'Линии действия огибают суставы: знак каждого плеча рычага верен во всём диапазоне — локоть, предплечье, кисть',
+  rangeWrong.size ? [...rangeWrong].join(', ') : `${signPoses.length} поз, локоть до ${Math.round(180 - 74 + L.elbow[1] / DEG)}° сгибания`,
 );
+
+// A path's length moves smoothly with every joint: a wrap that changed sides or let go
+// would show as a jump. Steps of 2°, against the moment arm at the step's middle.
+let worstJump = 0;
+let jumpAt = '';
+const lengths = (pose) => {
+  muscleRig.update(muscleRig.withBody({ pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, sflex: 0, hadd: 0, grip: 0.95, ...pose }));
+  return MM.MODEL_MUSCLES.map((m) => MM.pathLengthOf(muscleRig, m.id));
+};
+for (const q of MM.MUSCLE_COORDS) {
+  const [lo, hi] = L[q];
+  const step = 2 * DEG;
+  let prev = lengths({ [q]: lo });
+  for (let v = lo + step; v <= hi + 1e-9; v += step) {
+    const next = lengths({ [q]: v });
+    const arms = MM.momentArms(muscleRig, { [q]: v - step / 2 });
+    MM.MODEL_MUSCLES.forEach((m, i) => {
+      const jump = Math.abs(-(next[i] - prev[i]) * 0.1 / step - arms[m.id][q]);
+      if (jump > worstJump) {
+        worstJump = jump;
+        jumpAt = `${m.id} по ${q} у ${Math.round(v / DEG)}°`;
+      }
+    });
+    prev = next;
+  }
+}
+expect(worstJump < 0.002, 'Длина каждой мышцы меняется плавно: обход не перескакивает на другую сторону и не срывается', `до ${(worstJump * 100).toFixed(2)} см плеча рычага (${jumpAt})`);
+
+// While a path lies on its cylinder, its moment arm about that axis is the radius.
+const tricepsArms = [0, 20, 45].map((e) => MM.momentArms(muscleRig, { elbow: e * DEG }).triceps.elbow * 100);
+expect(
+  tricepsArms.every((a) => Math.abs(a + 2.0) < 0.05),
+  'Пока путь лежит на цилиндре обхода, плечо рычага — его радиус: трицепс на олекраноне держит 2,0 см',
+  tricepsArms.map((a) => a.toFixed(2)).join(' / ') + ' см',
+);
+
+// Moment arms against specimens. Bands are broad: the figures in the papers were not
+// re-read here, except Murray 2000 (brachioradialis, average peak 7.7 cm) and Weir 2010
+// (biceps supination 0.57 ± 0.29 cm at 60° supination, 1.04 ± 0.15 cm in neutral).
+const elbowSweep = [];
+for (let e = L.elbow[0]; e <= L.elbow[1] + 1e-9; e += 5 * DEG) elbowSweep.push(MM.momentArms(muscleRig, { elbow: e }));
+const peak = (id) => Math.max(...elbowSweep.map((a) => a[id].elbow)) * 100;
+const sup = (pose) => -MM.momentArms(muscleRig, pose).biceps.pron * 100;
+const bands = [
+  ['бицепс, пик сгибания локтя', peak('biceps'), 3, 5],
+  ['плечевая, пик', peak('brachialis'), 1.5, 3],
+  ['плечелучевая, пик', peak('brachioradialis'), 5, 9],
+  ['трицепс, наименьшее по модулю', -Math.max(...elbowSweep.map((a) => a.triceps.elbow)) * 100, 1.5, 3],
+  ['бицепс-супинатор, нейтраль', sup({}), 0.7, 1.4],
+  ['бицепс-супинатор, супинация 60°', sup({ pron: -60 * DEG }), 0.2, 0.9],
+  ['бицепс-супинатор, полная супинация', Math.abs(sup({ pron: -85 * DEG })), 0, 0.25],
+];
+const outOfBand = bands.filter(([, v, lo, hi]) => v < lo || v > hi);
+expect(
+  outOfBand.length === 0 && sup({ pron: 60 * DEG }) > sup({ pron: -60 * DEG }) && sup({ elbow: -60 * DEG }) < sup({}),
+  'Плечи рычага в пределах измеренных на препаратах; бицепс супинирует сильнее в пронации и при согнутом локте',
+  (outOfBand.length ? 'вне: ' + outOfBand.map(([n, v]) => `${n} ${v.toFixed(1)}`).join(', ') + '; ' : '') + bands.map(([n, v]) => `${n} ${v.toFixed(2)}`).join(', ') + ' см',
+);
+const wristHeld = [
+  ...['fcr', 'fcu', 'fds', 'fdp'].map((id) => [id, MM.momentArms(muscleRig, { flex: -60 * DEG })[id].flex * 100, 1.0]),
+  ...['ecrl', 'ecrb', 'ecu', 'ed'].map((id) => [id, -MM.momentArms(muscleRig, { flex: 60 * DEG })[id].flex * 100, 0.5]),
+];
+expect(
+  wristHeld.every(([, v, min]) => v >= min),
+  'Удерживатели на запястье: сгибатели не теряют плечо при разгибании на 60°, разгибатели — при сгибании',
+  wristHeld.map(([id, v]) => `${id} ${v.toFixed(1)}`).join(', ') + ' см',
+);
+
+const cal = MM.calibrate(muscleRig, TYPICAL);
+const worstFit = Math.max(...Object.values(cal.fit).map((f) => Math.abs(f.got / f.want - 1)));
+expect(
+  worstFit < 1e-3,
+  'Силы мышц подобраны под тесты: каждое движение — свой сустав на пределе, остальные удержаны — даёт свой максимум',
+  `${Object.keys(cal.fit).length} движений, расхождение до ${(worstFit * 100).toFixed(3)}%`,
+);
+
+// Shared muscles: the wrist's strength in a combined direction is not the box of the
+// separate maxima. Cupping and lifting both lean on the FCR, which also pronates. Which
+// other diagonals fall short depends on how the muscles are grouped (the priors); this
+// one stays short whichever way (75–83% across the groupings tried).
+const restArms = MM.momentArms(muscleRig, {});
+const c45 = Math.SQRT1_2;
+const cupLift = MM.combinedMax(restArms, cal.strengths, { flex: c45, dev: c45 }) / Math.min(TYPICAL.wristFlex / c45, TYPICAL.radialDev / c45);
+expect(
+  cupLift < 0.9,
+  'Общие мышцы: «капинг + подъём на лучевую» вместе слабее суммы отдельных максимумов',
+  `под 45° в нейтрали ${(cupLift * 100).toFixed(0)}% от «коробки» максимумов — модель движений их складывает`,
+);
+
 let worstBalance = 0;
 let twinMargin = 0;
 for (const t of TECHNIQUES) {
@@ -475,13 +582,16 @@ expect(
   'Мышцы держат нагрузку в равновесии на каждом суставе, одинаковые спортсмены — ничья',
   `невязка до ${(worstBalance * 100).toExponential(1)}%`,
 );
-for (const [name, pose] of [['локоть согнут на 30°', { elbow: (30 * Math.PI) / 180 }], ['предплечье супинировано на 40°', { pron: (-40 * Math.PI) / 180 }]]) {
-  const wrong = signsWrong(pose);
-  if (wrong.length) {
-    warnings++;
-    console.log(`  ! ${name}: пути мышц не огибают сустав, и знак плеча рычага неверен у ${wrong.join(', ')} — вердикт модели мышц пока не показываем`);
-  }
-}
+const hookVsTop = (() => {
+  const settings = { me: 'hook', opp: 'top', grip: { ...DEFAULT_GRIP, rotation: naturalRotation('hook', 'top') }, capsMe: TYPICAL, capsOpp: TYPICAL };
+  const res = solver.solve(settings);
+  return { action: res.margin, muscles: solver.muscles(res, settings).margin };
+})();
+expect(
+  hookVsTop.action > 0 && hookVsTop.muscles < 0,
+  'Модели расходятся в крюке против верха: по движениям выигрывает крюк, по мышцам — верх (общие мышцы капинга и подъёма, плечи рычага по позе)',
+  `по движениям ${(hookVsTop.action * 100).toFixed(0)}%, по мышцам ${(hookVsTop.muscles * 100).toFixed(0)}%`,
+);
 
 // ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
 console.log('\nПлечевая кость');

@@ -13,6 +13,7 @@
 
 import * as THREE from 'three';
 import { createMuscleMaterial } from './materials.js';
+import { musclePoints } from './rig.js';
 
 const RINGS = 26;
 const SEGS = 14;
@@ -58,12 +59,9 @@ class Muscle {
     this.activation = 0;
     this.restLength = null;
 
-    // A point may carry an explicit outward direction as a third element.
-    this.points = def.pts.map(([frame, p, out]) => ({
-      frame,
-      local: new THREE.Vector3(...p),
-      out: out ? new THREE.Vector3(...out).normalize() : null,
-    }));
+    // A point may carry an explicit outward direction as a third element; a wrap
+    // over a joint (['W', spec]) takes three slots, filled by the rig each frame.
+    this.points = musclePoints(def);
     this.P = this.points.map(() => new THREE.Vector3());
     this.O = this.points.map(() => new THREE.Vector3());
     this.chord = new Float32Array(this.points.length);
@@ -118,13 +116,7 @@ class Muscle {
   update(activation, capturing = false) {
     const { rig, points, P, O, chord, centers, outs } = this;
     const n = points.length;
-
-    for (let k = 0; k < n; k++) {
-      rig.pointToWorld(points[k].frame, points[k].local, P[k]);
-      const pt = points[k];
-      if (pt.out) rig.directionToWorld(pt.frame, pt.local, pt.out, O[k]);
-      else rig.outwardToWorld(pt.frame, pt.local, O[k]);
-    }
+    rig.resolvePath(points, P, O);
     chord[0] = 0;
     for (let k = 1; k < n; k++) chord[k] = chord[k - 1] + P[k].distanceTo(P[k - 1]);
     const total = chord[n - 1];

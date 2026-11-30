@@ -271,7 +271,9 @@ const LIMITS = {
   pron: [-85 * DEG, 85 * DEG],
   flex: [-70 * DEG, 80 * DEG],
   dev: [-35 * DEG, 25 * DEG],
-  elbow: [-60 * DEG, 70 * DEG],
+  // +45° past the rest pose is 151° of flexion, about as far as the soft tissue lets
+  // an elbow close; the muscles' lines of action are checked up to there.
+  elbow: [-60 * DEG, 45 * DEG],
   ir: [-60 * DEG, 70 * DEG],
   sflex: [-45 * DEG, 45 * DEG],
   hadd: [-45 * DEG, 45 * DEG],

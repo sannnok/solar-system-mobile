@@ -82,13 +82,23 @@ UI text is in Russian, and so is the conversation with the user.
 - `#humerus` in match.js: the internal wrench of each humerus 11.5 cm above the
   elbow (hand wrench + pad force, distal side): torsion (= the ir load,
   checked), bending, axial and shear force. A load, not a risk.
-- `data/muscleModel.js` (a draft, not in the UI): moment arms from the muscle
-  paths (−∂l/∂q), strengths calibrated by group to the action maxima at a neutral
-  pose (L1 by LP), min/max sharing with pad, trunk, grip and the shoulder still on
-  action maxima; `MatchSolver.muscles(result, settings)`. Blocked on geometry: the
-  visual paths do not wrap joints, so elbow flexors flip sign at +30° elbow and
-  the biceps stops supinating at −40° pronation (the lint warns). Next: wrap
-  surfaces at the elbow and radius, or literature moment-arm curves.
+- `data/muscleModel.js` (a draft verdict on the links tab, yellow when it
+  disagrees): each arm muscle pulls along its line of action (`line` in
+  anatomy.js, not the visual `pts`), which wraps joints with cylinders
+  (`['W', { at: 'elbow' | 'radius' | 'wrist', r, side, y }]`, `Rig.resolvePath`).
+  - Wrap rule: angles round the axis from +side, cut along −side (bone); the
+    path goes round +side from the near point's angle to the far one's and
+    touches only when the gap beats both tangents. A wrap needs fixed points on
+    both sides (no chained wraps).
+  - Line points were fitted into specimen bands (Murray 1995/2000, Weir 2010,
+    Haugstvedt 2001); the lint checks signs over the full ranges, smooth
+    lengths, and the bands. The elbow's limit is 151° flexion.
+  - Strengths: priors scaled by group until each action's test (its joint at
+    the limit, the other muscle joints held still, the same LP as the match)
+    gives the athlete's maximum; all 8 arm actions fit. `combinedMax` gives the
+    strength in a combined direction.
+  - `MatchSolver.muscles(result, settings)`; min/max with pad, trunk, grip,
+    and the shoulder on action maxima. No force–length yet.
 - `MatchSolver.needs()` raises my maxima link by link until I hold the force
   the opponent breaks at (+3%); the links tab shows it in kg on those tests.
 
@@ -141,6 +151,12 @@ UI text is in Russian, and so is the conversation with the user.
   the top roll loads the hooker's fingers about three times as hard.
 - The grip slips only with strong arms on a grip on the fingers: for the lower hand
   once it is ≥ 2.5 cm lower, and for the hooker against a top roll.
+- The muscle model agrees on the winner in 86% of the export, but not where the
+  top is involved: hook vs top +10% by actions, −19% by muscles (shared FCR for
+  cupping and lifting about −16 points, moment arms by pose −13). Cupping and
+  lifting together reach 83% of the box of the two maxima. Robust to priors and
+  grouping (0–6 points); the pose part lacks force–length. A hypothesis for a
+  dynamometer at an angle, not a correction to the action model.
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a

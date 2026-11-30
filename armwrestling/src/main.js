@@ -440,9 +440,30 @@ function scheduleSweeps() {
     else {
       matchPanel.renderSweeps(out, settings.grip, state.match.result.margin);
       setTimeout(() => run === sweepRun && showNeeds(settings), 0);
+      setTimeout(() => run === sweepRun && showMuscleVerdict(settings), 0);
     }
   };
   setTimeout(next, 30);
+}
+
+/**
+ * The same lock held by muscles (data/muscleModel.js): a draft verdict beside
+ * the main one, with what gives first on my side — muscles at their limit, or
+ * the shoulder, trunk and grip links that stay on action maxima.
+ */
+function showMuscleVerdict(settings) {
+  const r = state.match.result;
+  const mm = solver.muscles(r, settings);
+  if (mm.margin == null) {
+    matchPanel.renderMuscles({ margin: null });
+    return;
+  }
+  const muscles = Object.entries(mm.me.activations)
+    .filter(([, a]) => a > 0.99)
+    .map(([id]) => infoById.get(id).short);
+  const links = mm.me.links.filter((l) => l.share > 0.99).map((l) => (l.id === 'grip' ? 'хват' : ACTIONS.find((a) => a.id === l.id).name));
+  const side = (x) => (Math.abs(x) < 0.005 ? 0 : Math.sign(x));
+  matchPanel.renderMuscles({ margin: mm.margin, mine: [...muscles, ...links].slice(0, 2), agrees: side(mm.margin) === side(r.margin) });
 }
 
 /** What it would take to win, in what the athlete lifts (data/tests.js), on the links tab. */
