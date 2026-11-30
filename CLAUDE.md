@@ -99,6 +99,20 @@ UI text is in Russian, and so is the conversation with the user.
     strength in a combined direction.
   - `MatchSolver.muscles(result, settings)`; min/max with pad, trunk, grip,
     and the shoulder on action maxima. No force–length yet.
+- `data/bout.js`, the bout in time (stage 1, "▶ Схватка" replaces the break):
+  - `MatchSolver.boutPath(result)`: the lock line x ∈ [−1, 1] from both breaks
+    (`breakdown(result, count, loser)`), with `#statics` at every keyframe
+    (`perUnit`: signed loads per unit of W, pad shared as solve shares it).
+  - Each link holds max × activation (tone 0.1, reaction, rise) × fatigue (Ma
+    2009, k = 1/min on load/fresh max) × Hill force–velocity (arm and shoulder
+    angles only; trunk and grip none). The lock's rate is where both limits
+    meet (scan + bisection); no inertia. Ends: break at |x| = 1, stall after 3 s
+    still at full drive (with one k, equal all-out athletes fatigue in step, so
+    a stall is final), or 30 s.
+  - main.js: "Готовы…" while the path, the bout and the grasps at the reached
+    keyframes are computed in chunks, then playback (sped up past 4 s) with
+    live muscles, a timer and the lock's trace in `#m-range`. The "Старт" chip
+    in the grip foot cycles even / me / opp (`state.match.start`).
 - `MatchSolver.needs()` raises my maxima link by link until I hold the force
   the opponent breaks at (+3%); the links tab shows it in kg on those tests.
 
@@ -157,6 +171,11 @@ UI text is in Russian, and so is the conversation with the user.
   lifting together reach 83% of the box of the two maxima. Robust to priors and
   grouping (0–6 points); the pose part lacks force–length. A hypothesis for a
   dynamometer at an angle, not a correction to the action model.
+- Bouts (export `bouts`, 192): half stall, nearly all at the wrist; breaks take
+  0.3–3.4 s. A yielding athlete gains leverage along the break path, so the
+  margin rises then falls: hook vs hook with a quicker start takes ~40° of the
+  wrist and stands; hook vs top at equal maxima takes ~12° of the riser and
+  stands; side pressure, once started, goes through. Hypotheses for video.
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a

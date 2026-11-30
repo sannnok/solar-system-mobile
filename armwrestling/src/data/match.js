@@ -243,6 +243,18 @@ function place(opponent) {
   return { rig, outer };
 }
 
+/**
+ * One athlete's links per unit of the contested wrench, signed: the
+ * generalised load on each arm coordinate (N·m) and, the pad's push taken as
+ * the solve shares it, on the shoulder and trunk ones (N·m, N); and the
+ * fingers' load against what they hold (N), or null with straps.
+ */
+function unitLoads(per, pad, finger, straps) {
+  const loads = Object.fromEntries(JOINTS.map((q) => [q, per[q]]));
+  for (const d of pad.demands) loads[d.joint] = -d.action.sign * d.torque;
+  return { loads, grip: straps ? null : { load: finger.load, max: finger.max } };
+}
+
 /** The coordinates a lock can move: the arm's joints and the shoulder's swing (the body follows the elbow pin). */
 const ARM = [...JOINTS, ...SHOULDER_COORDS];
 /** How stiffly each technique keeps its own joint angles while the arms settle into one grip. */
@@ -497,6 +509,32 @@ export class MatchSolver {
     this.opp.rig.update(poseOpp);
     const facing = -nMe.dot(this.#palm(this.opp));
 
+    const statics = this.#statics(poseMe, poseOpp, { techMe, techOpp, g, at, capsMe, capsOpp, pad, split });
+    return {
+      settings: { me, opp, capsMe, capsOpp, pad, split },
+      grip: g,
+      sizes,
+      elbows,
+      at,
+      poses: { me: toDeg(poseMe), opp: toDeg(poseOpp), meRad: poseMe, oppRad: poseOpp },
+      targets: { me: targetMe, opp: targetOpp },
+      offset: this.opp.outer.position.clone(),
+      mismatch: mismatch.length(),
+      facing,
+      rotation: (poseMe.pron + poseOpp.pron) / 2 / DEG,
+      dock,
+      ...statics,
+    };
+  }
+
+  /**
+   * The statics of a lock whose poses are given (the rigs' sizes and the
+   * opponent's place already set): where the force goes, the contested
+   * wrench, every link of both athletes per unit of it and at the limit, the
+   * grip's zones, the pads and the humeri. solve() calls it at the settled
+   * lock; boutPath() along the way a lock gives.
+   */
+  #statics(poseMe, poseOpp, { techMe, techOpp, g, at, capsMe, capsOpp, pad, split }) {
     // The force goes through one world point, the centre of pressure halfway
     // between the two palms' bearing points; each hand carries it at the spot of
     // its own that sits there.
@@ -566,18 +604,7 @@ export class MatchSolver {
     };
 
     return {
-      grip: g,
-      sizes,
-      elbows,
-      at,
-      poses: { me: toDeg(poseMe), opp: toDeg(poseOpp), meRad: poseMe, oppRad: poseOpp },
-      targets: { me: targetMe, opp: targetOpp },
-      offset: this.opp.outer.position.clone(),
-      mismatch: mismatch.length(),
-      facing,
-      rotation: (poseMe.pron + poseOpp.pron) / 2 / DEG,
       contact,
-      dock,
       bear,
       efforts: { me: eMe, opp: eOpp },
       wrench: W,
@@ -600,6 +627,9 @@ export class MatchSolver {
       sOpp,
       // Per unit of the contested load, for the muscle layer (muscles()).
       unit: { per: { me: perMe, opp: perOpp }, elbow: { me: elbowMe, opp: elbowOpp } },
+      // Every link per unit of W, for the bout (boutPath): signed generalised
+      // loads of the arm, shoulder and trunk coordinates, and the fingers.
+      perUnit: { me: unitLoads(perMe, padMe, fingers.me, g.straps), opp: unitLoads(perOpp, padOpp, fingers.opp, g.straps) },
       margin,
       winner: Math.abs(margin) < 0.03 ? 'even' : margin > 0 ? 'me' : 'opp',
       me: links(perMe, capsMe, fingers.me, padMe, s),
@@ -676,10 +706,9 @@ export class MatchSolver {
    * (t = 1). The athlete who reaches 100% first gives way at that link: the
    * joint turns the way it is being pushed and the two arms stay locked
    * through it, or — when it is the fingers — the grip opens and the other
-   * hand pulls out.
+   * hand pulls out. `loser` picks the side that gives (the weaker by default).
    */
-  breakdown(result, count = 16) {
-    const loser = result.sMe <= result.sOpp ? 'me' : 'opp';
+  breakdown(result, count = 16, loser = result.sMe <= result.sOpp ? 'me' : 'opp') {
     const winner = loser === 'me' ? 'opp' : 'me';
     const link = result[loser][0];
     this.me.rig.setSize(result.sizes.me);
@@ -752,6 +781,47 @@ export class MatchSolver {
       frames.push({ me: { ...poses.me }, opp: { ...poses.opp } });
     }
     return { loser, link, frames };
+  }
+
+  /**
+   * The way a lock can go in a bout (data/bout.js): from the settled lock to
+   * his break (`forward`, the way he gives) and to mine (`backward`), each as
+   * `count` keyframes with the statics of every one — the links per unit of
+   * the contested wrench, the force per unit and how far each trunk has
+   * moved. When it is the fingers that give, the hands come apart and the
+   * statics stay those of the lock.
+   */
+  boutPath(result, count = 12) {
+    const branch = (loser) => {
+      const { link, frames } = this.breakdown(result, count, loser);
+      frames[0] = { me: { ...result.poses.meRad }, opp: { ...result.poses.oppRad } };
+      const slip = link.joint === 'grip';
+      const ctx = {
+        techMe: TECHNIQUES.find((t) => t.id === result.settings.me),
+        techOpp: TECHNIQUES.find((t) => t.id === result.settings.opp),
+        g: result.grip,
+        at: result.at,
+        capsMe: result.settings.capsMe,
+        capsOpp: result.settings.capsOpp,
+        pad: result.settings.pad,
+        split: result.settings.split,
+      };
+      const statics = frames.map((f, i) => {
+        if (slip || i === 0) return { perUnit: result.perUnit, contact: result.wrench.F.length() };
+        const st = this.#statics(f.me, f.opp, ctx);
+        return { perUnit: st.perUnit, contact: st.wrench.F.length() };
+      });
+      return { loser, link, frames, statics, slip };
+    };
+    this.me.rig.setSize(result.sizes.me);
+    this.opp.rig.setSize(result.sizes.opp);
+    const out = { forward: branch('opp'), backward: branch('me') };
+    // Put the rigs back at the lock.
+    this.opp.outer.position.copy(result.offset);
+    this.opp.outer.updateMatrixWorld(true);
+    this.me.rig.update(result.poses.meRad);
+    this.opp.rig.update(result.poses.oppRad);
+    return out;
   }
 }
 

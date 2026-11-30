@@ -39,6 +39,8 @@ const DEPTHS = [
   [Infinity, 'ладонь в ладонь', 'хват ладонь в ладонь'],
 ];
 const depthWords = (d) => DEPTHS.find(([upTo]) => d < upTo);
+const START_ORDER = ['even', 'me', 'opp'];
+const START_LABEL = { even: 'Старт ровно', me: 'Ты быстрее', opp: 'Он быстрее' };
 const DESCRIBE = {
   depth: (d) => depthWords(d)[1],
   height: (h) => (Math.abs(h) < 0.125 ? 'ровно' : h > 0 ? `ты выше ${num(h)} см` : `он выше ${num(-h)} см`),
@@ -104,6 +106,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
   foot.className = 'grip__foot';
   foot.innerHTML =
     '<button class="chip grip__straps" type="button" aria-pressed="false">Ремни</button>' +
+    '<button class="chip grip__start" type="button" title="Кто быстрее со старта: реакция на «Марш!» и набор силы">Старт ровно</button>' +
     '<p class="grip__hint"><span class="grip__sense"></span><span class="grip__best"></span></p>' +
     '<button class="chip chip--accent grip__set" type="button" hidden>Поставить</button>';
   el.grip.append(foot);
@@ -112,6 +115,14 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
   const best = foot.querySelector('.grip__best');
   const setBest = foot.querySelector('.grip__set');
   straps.addEventListener('click', () => on.grip({ straps: straps.getAttribute('aria-pressed') !== 'true' }, true));
+  const start = foot.querySelector('.grip__start');
+  start.dataset.start = initial.start ?? 'even';
+  start.addEventListener('click', () => {
+    const next = START_ORDER[(START_ORDER.indexOf(start.dataset.start) + 1) % START_ORDER.length];
+    start.dataset.start = next;
+    start.textContent = START_LABEL[next];
+    on.start(next);
+  });
   let bestDepth = null;
   setBest.addEventListener('click', () => bestDepth !== null && on.grip({ depth: bestDepth }, true));
 
@@ -225,7 +236,79 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
 
     setPlaying(playing) {
       el.play.disabled = playing;
-      el.play.textContent = playing ? '…' : '▶ Срыв';
+      el.play.textContent = playing ? '…' : '▶ Схватка';
+    },
+
+    /**
+     * A bout (data/bout.js): "ready" while it is worked out, then live from the
+     * referee's call, then how it ended — with the lock's place over time.
+     */
+    renderBout({ phase, t = 0, kg = 0, position = null, trace = null, end = 0, outcome = null, speed = 1 }) {
+      if (phase === 'ready') {
+        el.verdict.textContent = 'Готовы…';
+        el.verdict.dataset.winner = 'even';
+        el.detail.textContent = 'Судья ставит руки.';
+        el.range.textContent = '';
+        el.range.classList.remove('is-open');
+        return;
+      }
+      const sec = (x) => `${x.toFixed(x < 10 ? 2 : 1).replace('.', ',')} с`;
+      const where = (p) => {
+        if (!p || p.amount < 0.5) return 'замок на месте';
+        const who = p.side === 'opp' ? 'у него' : 'у тебя';
+        const what = p.unit === '%' ? `${p.link.action.name.toLowerCase()} раскрыт на ${Math.round(p.amount)}%` : `${p.link.action.name.toLowerCase()} −${Math.round(p.amount)}${p.unit === '°' ? '°' : ' см'}`;
+        return `${who}: ${what}`;
+      };
+      const kgText = `${Math.round(kg)} кг`;
+      if (phase === 'live') {
+        el.verdict.dataset.winner = position ? (position.side === 'opp' ? 'me' : 'opp') : 'even';
+        el.verdict.textContent = t < 0.15 ? 'Марш!' : `Схватка · ${sec(t)}${speed > 1.05 ? ` · ×${Math.round(speed)}` : ''}`;
+        el.detail.textContent = `${where(position)[0].toUpperCase()}${where(position).slice(1)} · ${kgText}`;
+      } else {
+        const { winner, link, stall } = outcome;
+        el.verdict.dataset.winner = winner ?? 'even';
+        if (winner) {
+          el.verdict.textContent = winner === 'me' ? `Ты ломаешь за ${sec(outcome.time)}` : `Тебя ломают за ${sec(outcome.time)}`;
+          el.detail.textContent = `${winner === 'me' ? 'У соперника' : 'У тебя'} сдаёт ${failure({ action: link.action })}. Сила в замке ${kgText}.`;
+        } else if (stall) {
+          el.verdict.textContent = `Стоп с ${sec(stall.since)}`;
+          el.detail.textContent = position && position.amount >= 0.5
+            ? `Замок встал — ${where(position)}. Оба на пределе и устают одинаково, дальше не сдвинется. ${kgText}.`
+            : `Замок не сдвинулся: силы в нём равны. ${kgText}.`;
+        } else {
+          el.verdict.textContent = `${sec(end)} без исхода`;
+          el.detail.textContent = `Замок ещё ползёт — ${where(position)}. ${kgText}.`;
+        }
+      }
+      // The lock's place over time: up, towards his break; down, towards mine.
+      if (trace) {
+        const T = Math.max(end, 0.5);
+        const pts = [];
+        for (const e of trace) {
+          if (e.t > t) break;
+          pts.push(`${((100 * e.t) / T).toFixed(2)},${(12 - 11 * e.x).toFixed(2)}`);
+        }
+        const line = pts.join(' L');
+        const id = 'bout';
+        el.range.classList.remove('is-open');
+        el.range.title = 'Где замок по ходу схватки: вверх — к срыву соперника, вниз — к твоему.';
+        el.range.innerHTML =
+          `<svg class="match__trace" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">` +
+          `<defs><clipPath id="${id}u"><rect x="0" y="0" width="100" height="12"/></clipPath>` +
+          `<clipPath id="${id}d"><rect x="0" y="12" width="100" height="12"/></clipPath></defs>` +
+          (pts.length > 1
+            ? `<path d="M0,12 L${line} L${pts[pts.length - 1].split(',')[0]},12 Z" class="grip__win" clip-path="url(#${id}u)"/>` +
+              `<path d="M0,12 L${line} L${pts[pts.length - 1].split(',')[0]},12 Z" class="grip__lose" clip-path="url(#${id}d)"/>` +
+              `<path d="M${line}" class="grip__line" fill="none"/>`
+            : '') +
+          `<path d="M0,12 L100,12" class="grip__zero"/></svg>`;
+      }
+    },
+
+    /** Who is quicker off the call, as the start chip shows it. */
+    setStart(id) {
+      start.dataset.start = id;
+      start.textContent = START_LABEL[id];
     },
 
     render(result) {

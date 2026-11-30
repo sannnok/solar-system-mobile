@@ -593,6 +593,122 @@ expect(
   `по движениям ${(hookVsTop.action * 100).toFixed(0)}%, по мышцам ${(hookVsTop.muscles * 100).toFixed(0)}%`,
 );
 
+// ── a bout in time (armwrestling/src/data/bout.js) ──
+console.log('\nСхватка во времени');
+const BT = await import('../armwrestling/src/data/bout.js');
+const boutOf = (me, opp, { capsMe = TYPICAL, capsOpp = TYPICAL, start = 'even' } = {}) => {
+  const settings = { me, opp, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(me, opp) }, capsMe, capsOpp };
+  const res = solver.solve(settings);
+  const path = solver.boutPath(res);
+  const bout = BT.simulateBout(path, { capsMe: { ...TYPICAL, ...capsMe }, capsOpp: { ...TYPICAL, ...capsOpp }, start: BT.STARTS[start] });
+  return { res, path, bout, at: (t) => BT.traceAt(bout.trace, t).x };
+};
+const scaled = (k) => Object.fromEntries(Object.entries(TYPICAL).map(([a, v]) => [a, v * k]));
+
+// The physiology it rests on.
+const fv = [0, 0.1, 0.3, 0.6, 1].map(BT.forceVelocity);
+const ecc = [0.01, 0.05, 0.2, 1, 3].map((u) => BT.forceVelocity(-u));
+const fvOk =
+  Math.abs(BT.forceVelocity(0) - 1) < 1e-12 &&
+  Math.abs(BT.forceVelocity(1e-7) - 1) < 1e-5 &&
+  Math.abs(BT.forceVelocity(-1e-7) - 1) < 1e-5 &&
+  fv.every((v, i) => i === 0 || v < fv[i - 1]) &&
+  fv[4] === 0 &&
+  ecc.every((v, i) => v > 1 && (i === 0 || v > ecc[i - 1]) && v < BT.BOUT.eccentric);
+expect(
+  fvOk,
+  'Сила–скорость по Хиллу: укорачиваясь, звено слабее, чем быстрее; уступая — сильнее, до плато; в покое — изометрический максимум',
+  `при 10/30/60% скорости ${fv.slice(1, 4).map((v) => Math.round(v * 100)).join('/')}%, уступая — до ×${BT.BOUT.eccentric}`,
+);
+const act = [0, BT.BOUT.reaction - 0.01, BT.BOUT.reaction + 0.05, 0.5, 1, 3].map((t) => BT.activation(t));
+expect(
+  act[0] === BT.BOUT.tone && act[1] === BT.BOUT.tone && act.every((v, i) => i === 0 || v >= act[i - 1]) && act[5] > 0.999,
+  'До реакции на «Марш!» — только тонус стойки, потом сила нарастает до полной',
+  `через 0,5 с ${Math.round(act[3] * 100)}%, через 1 с ${Math.round(act[4] * 100)}%`,
+);
+const kFat = BT.BOUT.fatigue;
+const endOk = [0.3, 0.5, 0.9].every((L) => Math.abs(Math.exp(-kFat * L * BT.endurance(L)) - L) < 1e-9);
+expect(
+  endOk,
+  'Усталость по Ma и др. (2009): звено, держащее долю L своего максимума, выдыхается до L за −ln L / (kL)',
+  `на 50% — ${Math.round(BT.endurance(0.5))} с, на 90% — ${BT.endurance(0.9).toFixed(1)} с`,
+);
+
+// Twins never move the lock; swapped sides boutMirror the bout.
+let twinMove = 0;
+for (const t of TECHNIQUES) {
+  const { bout } = boutOf(t.id, t.id);
+  twinMove = Math.max(twinMove, ...bout.trace.map((e) => Math.abs(e.x)));
+}
+let boutMirror = 0;
+for (const [a, b] of [['hook', 'top'], ['side', 'press'], ['hook', 'side']]) {
+  // The two breaks are solved apart (Levenberg–Marquardt per keyframe), so they
+  // mirror each other only to the solver's tolerance: keyframes within ~1°.
+  const ab = boutOf(a, b).bout;
+  const ba = boutOf(b, a).bout;
+  const n = Math.min(ab.trace.length, ba.trace.length);
+  for (let i = 0; i < n; i++) boutMirror = Math.max(boutMirror, Math.abs(ab.trace[i].x + ba.trace[i].x));
+  if ((ab.winner ?? 'none') !== ({ me: 'opp', opp: 'me' }[ba.winner] ?? 'none')) boutMirror = Infinity;
+}
+expect(
+  twinMove < 1e-9 && boutMirror < 0.01,
+  'Одинаковые спортсмены не сдвигают замок; обмен сторонами зеркалит схватку',
+  `сдвиг близнецов ${twinMove.toExponential(1)}; зеркало — до ${(boutMirror * 100).toFixed(2)}% пути (точность решателя срыва)`,
+);
+
+// While the lock moves, both are at their limit: it moves at the speed where their limits meet.
+let worstMeet = 0;
+let headStart = true;
+const boutPairs = [];
+for (const a of TECHNIQUES) for (const b of TECHNIQUES) if (a.id !== b.id) boutPairs.push([a.id, b.id]);
+for (const [a, b] of boutPairs) {
+  const { res, bout, at } = boutOf(a, b);
+  for (const e of bout.trace) {
+    if (e.rate === 0 || Math.abs(e.rate) >= BT.BOUT.maxRate) continue;
+    for (const side of ['me', 'opp']) worstMeet = Math.max(worstMeet, Math.abs(Math.max(...e.links[side].map((k) => k.share)) - e.drive[side]));
+  }
+  if (Math.abs(res.margin) > 0.03 && Math.sign(at(0.6)) !== Math.sign(res.margin)) headStart = false;
+}
+expect(worstMeet < 1e-6, 'Пока замок движется, оба на пределе: он едет с той скоростью, при которой их пределы сходятся', `расхождение до ${worstMeet.toExponential(1)}, ${boutPairs.length} пар техник`);
+expect(headStart, 'Кто сильнее в замке, тот и забирает его со старта', 'при равном старте, все пары с перевесом больше 3%');
+
+// The start, the margin and fatigue.
+const quick = boutOf('hook', 'hook', { start: 'me' });
+const slow = boutOf('hook', 'hook', { start: 'opp' });
+expect(
+  quick.at(0.5) > 0.05 && Math.abs(quick.at(0.5) + slow.at(0.5)) < 0.01,
+  'Кто быстрее со старта, тот забирает замок у равного',
+  `крюк против крюка, на 30 мс раньше и круче набор: через 0,5 с у него −${BT.yieldAt(quick.path, quick.at(0.5)).amount.toFixed(0)}° кисти`,
+);
+const breakTimes = [1.6, 2, 3].map((k) => boutOf('hook', 'hook', { capsMe: scaled(k) }).bout);
+expect(
+  breakTimes.every((b) => b.winner === 'me') && breakTimes[0].time > breakTimes[1].time && breakTimes[1].time > breakTimes[2].time,
+  'Чем больше перевес, тем быстрее ломает: уступающий держит больше, чем изометрически, и тормозит замок',
+  `сильнее в 1,6 / 2 / 3 раза: ${breakTimes.map((b) => b.time.toFixed(2)).join(' / ')} с`,
+);
+let tiring = true;
+for (const { bout } of [quick, boutOf('hook', 'top')]) {
+  bout.trace.forEach((e, i) => {
+    if (i && (e.fresh.me > bout.trace[i - 1].fresh.me + 1e-12 || e.fresh.opp > bout.trace[i - 1].fresh.opp + 1e-12)) tiring = false;
+  });
+}
+const held = quick.bout.trace.filter((e) => e.t >= quick.bout.stall.since);
+expect(
+  tiring && held[held.length - 1].kg < held[0].kg,
+  'Силы в схватке не восстанавливаются; в стопе сила в замке падает — оба устают',
+  `стоп крюк/крюк: ${held[0].kg.toFixed(1)} → ${held[held.length - 1].kg.toFixed(1)} кг за ${(held[held.length - 1].t - held[0].t).toFixed(1)} с`,
+);
+
+// What the model says about where locks stand.
+const quickStop = quick.bout.stall ? quick.bout.stall.x : null;
+const sideQuick = boutOf('side', 'side', { start: 'me' }).bout;
+const hookTopBout = boutOf('hook', 'top').bout;
+expect(
+  quickStop !== null && quickStop > 0.5 && quickStop < 0.99 && sideQuick.winner === 'me' && hookTopBout.stall && hookTopBout.stall.x > 0.1 && hookTopBout.stall.x < 0.6,
+  'Кисть, отобранная наполовину, встаёт: уступающий выигрывает рычаг; боковое, начавшись, идёт до конца',
+  `крюк/крюк с быстрым стартом — стоп на ${BT.yieldAt(quick.path, quickStop).amount.toFixed(0)}° его кисти; крюк/верх — стоп на ${BT.yieldAt(boutOf('hook', 'top').path, hookTopBout.stall.x).amount.toFixed(0)}° подъёма; боковое/боковое — слом за ${sideQuick.time.toFixed(2)} с`,
+);
+
 // ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
 console.log('\nПлечевая кость');
 let worstTwist = 0;

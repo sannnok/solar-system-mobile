@@ -516,13 +516,109 @@ table(
     ['elbows_cm', 'см', 'расстояние между локтями: растёт с суммой длин предплечья и кисти'],
     ['first_me', '', 'первое звено у тебя'],
     ['first_opp', '', 'первое звено у соперника'],
-  ['muscle_margin', 'доля', 'модель мышц (черновик): перевес, когда замок держат мышцы, общие для нескольких суставов, а не независимые максимумы движений'],
-  ['muscle_limit_me_N', 'Н', 'модель мышц: масштаб s, который держишь ты'],
-  ['muscle_limit_opp_N', 'Н', 'модель мышц: масштаб s соперника'],
-  ['muscle_first_me', '', 'модель мышц: что у тебя на пределе первым — мышцы (100%) или звенья плеча, корпуса и хвата'],
-  ['muscle_first_opp', '', 'то же у соперника'],
   ],
   sizeRows,
+);
+
+// ── bouts in time (data/bout.js) ────────────────────────────────────────────
+const BT = await import(src('data/bout.js'));
+const boutRows = [];
+const traceRows = [];
+const TRACED = [
+  ['hook', 'hook', 'same', 'me'],
+  ['hook', 'top', 'same', 'even'],
+  ['side', 'top', 'same', 'even'],
+  ['hook', 'top', 'toproller', 'even'],
+];
+for (const me of M.TECHNIQUES.map((t) => t.id)) {
+  for (const opp of M.TECHNIQUES.map((t) => t.id)) {
+    for (const profile of PROFILES) {
+      const capsOpp = M.profileCaps(profile, TYPICAL);
+      const res = solver.solve({ me, opp, grip: { ...M.DEFAULT_GRIP, rotation: M.naturalRotation(me, opp) }, capsMe: TYPICAL, capsOpp });
+      const path = solver.boutPath(res);
+      for (const start of Object.keys(BT.STARTS)) {
+        const bout = BT.simulateBout(path, { capsMe: TYPICAL, capsOpp: { ...TYPICAL, ...capsOpp }, start: BT.STARTS[start] });
+        const y = BT.yieldAt(path, bout.end.x);
+        const at = (t) => r(BT.traceAt(bout.trace, t).x, 4);
+        const kgMax = Math.max(...bout.trace.map((e) => e.kg));
+        boutRows.push([
+          me,
+          opp,
+          profile,
+          start,
+          r(res.margin, 5),
+          bout.winner ? bout.winner : bout.stall ? 'stall' : 'time',
+          bout.time === null ? '' : r(bout.time, 2),
+          bout.stall ? r(bout.stall.since, 2) : '',
+          r(bout.end.x, 4),
+          y ? y.side : '',
+          y ? y.link.action.id : '',
+          y ? r(y.amount, 1) : 0,
+          y ? y.unit : '',
+          at(0.25),
+          at(0.5),
+          at(1),
+          at(3),
+          r(kgMax, 2),
+          r(bout.trace[bout.trace.length - 1].kg, 2),
+          r(bout.trace[bout.trace.length - 1].fresh.me, 4),
+          r(bout.trace[bout.trace.length - 1].fresh.opp, 4),
+          path.forward.link.action.id,
+          path.backward.link.action.id,
+        ]);
+        if (TRACED.some(([a, b, p, s]) => a === me && b === opp && p === profile && s === start)) {
+          for (const e of bout.trace) {
+            const y2 = BT.yieldAt(path, e.x);
+            traceRows.push([`${me}/${opp}/${profile}/${start}`, r(e.t, 2), r(e.x, 5), r(e.rate, 4), y2 ? r((y2.side === 'opp' ? 1 : -1) * y2.amount, 2) : 0, r(e.kg, 3), r(e.drive.me, 4), r(e.drive.opp, 4), r(e.fresh.me, 4), r(e.fresh.opp, 4), e.first.me.id, e.first.opp.id]);
+          }
+        }
+      }
+    }
+  }
+}
+table(
+  'bouts',
+  [
+    ['me', '', 'твоя техника'],
+    ['opp', '', 'техника соперника'],
+    ['profile', '', 'сила соперника (как в matches)'],
+    ['start', '', 'старт: even ровно, me ты быстрее, opp он быстрее (реакция на 30 мс раньше, набор силы круче)'],
+    ['margin', 'доля', 'перевес в замке (статика)'],
+    ['outcome', '', 'me — ты сломал, opp — тебя, stall — замок встал (оба на пределе, усталость одинаковая), time — без исхода за 30 с'],
+    ['time_s', 'с', 'когда сломал'],
+    ['stall_since_s', 'с', 'с какого момента замок стоит'],
+    ['end_x', '−1..1', 'где замок в конце: +1 — его срыв, −1 — твой (путь срыва в каждую сторону)'],
+    ['yield_side', '', 'кто уступил: me или opp'],
+    ['yield_link', '', 'чьё звено уступает на этом пути'],
+    ['yield_amount', '° / см / %', 'насколько уступило: градусы сустава, см смещения плеча или доля раскрытия хвата'],
+    ['yield_unit', '', 'единица yield_amount'],
+    ...[0.25, 0.5, 1, 3].map((t) => [`x_at_${String(t).replace('.', '_')}s`, '−1..1', `где замок через ${t} с после «Марш!»`]),
+    ['kg_max', 'кг', 'наибольшая сила в замке за схватку'],
+    ['kg_end', 'кг', 'сила в замке в конце'],
+    ['fresh_me_end', 'доля', 'твоё самое уставшее звено: доля свежего максимума в конце'],
+    ['fresh_opp_end', 'доля', 'то же у соперника'],
+    ['path_opp_gives', '', 'на пути к его срыву уступает это его звено'],
+    ['path_me_gives', '', 'на пути к твоему — твоё'],
+  ],
+  boutRows,
+);
+table(
+  'bout_trace',
+  [
+    ['bout', '', 'схватка: техники/сила соперника/старт'],
+    ['t_s', 'с', 'время после «Марш!»'],
+    ['x', '−1..1', 'где замок: +1 — его срыв, −1 — твой'],
+    ['rate', '1/с', 'скорость замка по этой линии'],
+    ['yield_deg', '° / см / %', 'то же в единицах уступающего звена: + у него, − у тебя'],
+    ['kg', 'кг', 'сила, с которой кисти давят друг на друга'],
+    ['drive_me', '0..1', 'твоя активация: тонус стойки, потом набор силы'],
+    ['drive_opp', '0..1', 'активация соперника'],
+    ['fresh_me', 'доля', 'твоё самое уставшее звено: доля свежего максимума'],
+    ['fresh_opp', 'доля', 'то же у соперника'],
+    ['first_me', '', 'твоё звено, которое держит предел'],
+    ['first_opp', '', 'звено соперника'],
+  ],
+  traceRows,
 );
 
 // ── exercises through the rep ──────────────────────────────────────────────

@@ -25,6 +25,7 @@ import {
   naturalRotation,
   profileCaps,
 } from './data/match.js';
+import { STARTS, posesAt, simulateBout, traceAt, yieldAt } from './data/bout.js';
 import { createMatchPanel } from './matchPanel.js';
 import { createMaximaPanel } from './maxima.js';
 import { createDrawer } from './drawer.js';
@@ -130,6 +131,7 @@ const state = {
     result: null,
     oppActs: {},
     anim: null,
+    start: 'even', // who is quicker off the referee's call (data/bout.js, STARTS)
   },
 };
 
@@ -253,7 +255,11 @@ const matchPanel = createMatchPanel({
         telegram.haptic('select');
       }
     },
-    play: playBreak,
+    play: playBout,
+    start(id) {
+      state.match.start = id;
+      telegram.haptic('select');
+    },
     maxima: () => setMaxima(true, state.match.profile === 'custom' ? 'opp' : 'me'),
     tab: () => requestAnimationFrame(layout),
   },
@@ -286,7 +292,7 @@ function enterMatch() {
 
 function leaveMatch() {
   if (!state.match.on) return;
-  stopBreak();
+  stopBout();
   state.match.on = false;
   document.getElementById('now').hidden = false;
   ui.setMatchMode(false);
@@ -344,7 +350,7 @@ function applySizes() {
 /** Solve the lock-up and show it; `sweeps` also redraws the grip curves (a few dozen solves). */
 function solveMatch(sweeps = false) {
   const m = state.match;
-  stopBreak();
+  stopBout();
   applySizes();
   const result = solver.solve(matchSettings());
   m.result = result;
@@ -487,63 +493,110 @@ function showNeeds(settings) {
 }
 
 /**
- * How the lock-up breaks: the loser's link gives way and the winner drives
- * through it (or the grip opens). Keyframes from MatchSolver.breakdown(),
- * played by the frame loop, then back to the lock.
+ * A bout in time (data/bout.js): the lock's path both ways, the bout run
+ * over it, the fingers closed at the keyframes it reaches, then played back —
+ * "Готовы…" while all that is worked out, then from the referee's "Go".
  */
-const BREAK = { push: 1.5, hold: 0.8, back: 0.6 };
-function playBreak() {
+const BOUT_PLAY = { maxSpan: 4, hold: 1.4, back: 0.6 };
+function playBout() {
   const m = state.match;
   if (!m.result || m.anim) return;
-  const broken = solver.breakdown(m.result);
-  // Close the hands once per keyframe now, so playback only blends angles.
-  broken.digits = broken.frames.map((f) => showLock(f.me, f.opp, m.result));
-  m.anim = { ...broken, t: 0, buzzed: false };
+  const result = m.result;
+  const settings = matchSettings();
+  m.anim = { phase: 'ready', result };
   matchPanel.setPlaying(true);
+  matchPanel.renderBout({ phase: 'ready' });
   telegram.haptic('medium');
+  setTimeout(() => {
+    if (m.anim?.result !== result) return;
+    const path = solver.boutPath(result);
+    const bout = simulateBout(path, {
+      capsMe: { ...TYPICAL, ...settings.capsMe },
+      capsOpp: { ...TYPICAL, ...settings.capsOpp },
+      start: STARTS[m.start],
+    });
+    // The keyframes it reaches, each with its fingers closed (a few per tick).
+    const xs = bout.trace.map((e) => e.x);
+    const reach = { forward: Math.max(0, ...xs), backward: -Math.min(0, ...xs) };
+    const digits = { forward: [], backward: [] };
+    const todo = [];
+    for (const key of ['forward', 'backward']) {
+      const n = path[key].frames.length;
+      const last = Math.min(n - 1, Math.ceil(reach[key] * (n - 1)) + 1);
+      for (let i = 0; i <= last; i++) todo.push([key, i]);
+    }
+    const close = () => {
+      if (m.anim?.result !== result) return;
+      const t0 = performance.now();
+      while (todo.length && performance.now() - t0 < 30) {
+        const [key, i] = todo.shift();
+        const f = path[key].frames[i];
+        digits[key][i] = showLock(f.me, f.opp, result);
+      }
+      if (todo.length) {
+        setTimeout(close, 0);
+        return;
+      }
+      const end = bout.end.t;
+      m.anim = { phase: 'live', result, path, bout, digits, t: 0, speed: Math.max(1, end / BOUT_PLAY.maxSpan), buzzed: false };
+      telegram.haptic('heavy');
+    };
+    setTimeout(close, 0);
+  }, 30);
 }
 
-function stopBreak() {
+function stopBout() {
   if (!state.match.anim) return;
   state.match.anim = null;
   matchPanel.setPlaying(false);
 }
 
 const _grip = new THREE.Vector3();
-function stepBreak(dt) {
+const toDegrees = (pose) => Object.fromEntries(Object.entries(pose).map(([k, v]) => [k, k === 'grip' ? v : (v * 180) / Math.PI]));
+function stepBout(dt) {
   const m = state.match;
   const a = m.anim;
-  a.t += dt;
-  const { push, hold, back } = BREAK;
-  let u;
-  if (a.t < push) {
-    const x = a.t / push;
-    u = x * x * (3 - 2 * x); // slow start, then it goes
-  } else if (a.t < push + hold) {
-    u = 1;
-    if (!a.buzzed) {
-      a.buzzed = true;
-      telegram.haptic(a.loser === 'me' ? 'error' : 'success');
-    }
-  } else if (a.t < push + hold + back) u = 1 - (a.t - push - hold) / back;
-  else {
-    showLock(m.result.poses.meRad, m.result.poses.oppRad, m.result, { digits: a.digits[0] });
-    overlays.match.contact.copy(m.result.contact);
+  if (a.phase !== 'live') return;
+  const { bout, path, result } = a;
+  const end = bout.end.t;
+  a.t += dt * (a.t < end ? a.speed : 1);
+  const t = Math.min(a.t, end);
+  if (a.t >= end && !a.buzzed) {
+    a.buzzed = true;
+    if (bout.winner) telegram.haptic(bout.winner === 'me' ? 'success' : 'error');
+  }
+  if (a.t > end + BOUT_PLAY.hold + BOUT_PLAY.back) {
+    showLock(result.poses.meRad, result.poses.oppRad, result, { digits: a.digits.forward[0] });
+    overlays.match.contact.copy(result.contact);
+    state.acts = activationsFromDemands(result.me, result.poses.me, LEVERAGE, { thumb: result.zones.thumbShare.me });
+    m.oppActs = activationsFromDemands(result.opp, result.poses.opp, LEVERAGE, { thumb: result.zones.thumbShare.opp });
     showZones();
-    stopBreak();
+    stopBout();
     return;
   }
-  const f = u * (a.frames.length - 1);
-  const i = Math.min(Math.floor(f), a.frames.length - 2);
-  const w = f - i;
-  const mix = (p, q) => Object.fromEntries(Object.keys(p).map((k) => [k, p[k] + (q[k] - p[k]) * w]));
-  const blend = (p, q) => p.map((d, j) => d.map((v, k) => v + (q[j][k] - v) * w));
-  const [da, db] = [a.digits[i], a.digits[i + 1]];
-  showLock(mix(a.frames[i].me, a.frames[i + 1].me), mix(a.frames[i].opp, a.frames[i + 1].opp), m.result, {
-    digits: { me: blend(da.me, db.me), opp: blend(da.opp, db.opp) },
-  });
-  overlays.match.contact.copy(rig.hand.localToWorld(_grip.copy(m.result.bear.me)));
+  // After the hold the arms go back to the lock.
+  const back = a.t > end + BOUT_PLAY.hold ? (a.t - end - BOUT_PLAY.hold) / BOUT_PLAY.back : 0;
+  const { x, entry } = traceAt(bout.trace, t);
+  const at = posesAt(path, x * (1 - back));
+  const key = at.branch === path.forward ? 'forward' : 'backward';
+  const da = a.digits[key][at.i] ?? a.digits.forward[0];
+  const db = a.digits[key][at.i + 1] ?? da;
+  const blend = (p, q) => p.map((d, j) => d.map((v, k) => v + (q[j][k] - v) * at.w));
+  showLock(at.me, at.opp, result, { digits: { me: blend(da.me, db.me), opp: blend(da.opp, db.opp) } });
+  overlays.match.contact.copy(rig.hand.localToWorld(_grip.copy(result.bear.me)));
+  state.acts = activationsFromDemands(entry.links.me, toDegrees(at.me), LEVERAGE);
+  m.oppActs = activationsFromDemands(entry.links.opp, toDegrees(at.opp), LEVERAGE);
   showZones();
+  matchPanel.renderBout({
+    phase: a.t >= end ? 'done' : 'live',
+    t,
+    kg: entry.kg,
+    position: yieldAt(path, x),
+    trace: bout.trace,
+    end,
+    outcome: bout,
+    speed: a.speed,
+  });
 }
 
 function selectExercise(id) {
@@ -756,7 +809,7 @@ function frame(now) {
     state.acts = activationsAt(ex, state.u, { variant: state.variant, leverage: LEVERAGE });
     muscles.update(state.acts);
   } else if (state.match.anim) {
-    stepBreak(dt);
+    stepBout(dt);
     muscles.update(state.acts);
     oppMuscles.update(state.match.oppActs);
   } else catchUpGrasp(now);
@@ -806,7 +859,7 @@ function frame(now) {
 
 // `?debug` exposes the internals in the console.
 if (new URLSearchParams(location.search).has('debug')) {
-  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBreak, solveMatch };
+  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBout, solveMatch };
 }
 
 layout();
