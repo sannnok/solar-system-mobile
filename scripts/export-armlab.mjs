@@ -253,6 +253,12 @@ const matchCols = [
   ['thumb_share_opp', 'доля', 'то же у соперника'],
   ...['x', 'y', 'z'].map((k) => [`pad_me_${k}_N`, 'Н', `подушка толкает твой локоть, мир ${k} (y вверх)`]),
   ...['x', 'y', 'z'].map((k) => [`pad_opp_${k}_N`, 'Н', `подушка толкает локоть соперника, ${k}`]),
+  ...['me', 'opp'].flatMap((who) => [
+    [`${who}_humerus_torsion_Nm`, 'Н·м', `${who === 'me' ? 'твоя' : 'его'} плечевая кость в 11,5 см над локтем: кручение (равно нагрузке внутренней ротации)`],
+    [`${who}_humerus_bending_Nm`, 'Н·м', 'там же: изгибающий момент'],
+    [`${who}_humerus_axial_N`, 'Н', 'там же: осевая сила (+ растяжение к локтю)'],
+    [`${who}_humerus_shear_N`, 'Н', 'там же: поперечная сила'],
+  ]),
   ...ids.map((id) => [`me_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на твоё звено ${id} в момент срыва`]),
   ...ids.map((id) => [`me_share_${id}`, 'доля', `то же как доля твоего максимума`]),
   ...ids.map((id) => [`opp_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на звено ${id} соперника`]),
@@ -309,6 +315,10 @@ const row = (settings, meta) => {
     r(res.zones.thumbShare.opp, 4),
     ...res.pads.me.toArray().map((v) => r(v, 2)),
     ...res.pads.opp.toArray().map((v) => r(v, 2)),
+    ...['me', 'opp'].flatMap((who) => {
+      const h = res.humerus[who];
+      return [r(h.torsion, 2), r(h.bending, 2), r(h.axial, 1), r(h.shear, 1)];
+    }),
     ...ids.map((id) => link(res.me, id, 'torque')),
     ...ids.map((id) => link(res.me, id, 'share')),
     ...ids.map((id) => link(res.opp, id, 'torque')),

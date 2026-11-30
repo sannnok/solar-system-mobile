@@ -71,6 +71,9 @@ UI text is in Russian, and so is the conversation with the user.
   trunk), N·m for the shoulder swing. `maxima.js` is the sheet, for me and for
   the opponent ("Мой соперник" profile). Stored keys: `armlab.capacities`,
   `armlab.opp.capacities`, `armlab.entries`.
+- `#humerus` in match.js: the internal wrench of each humerus 11.5 cm above the
+  elbow (hand wrench + pad force, distal side): torsion (= the ir load,
+  checked), bending, axial and shear force. A load, not a risk.
 - `MatchSolver.needs()` raises my maxima link by link until I hold the force
   the opponent breaks at (+3%); the links tab shows it in kg on those tests.
 
@@ -86,8 +89,9 @@ UI text is in Russian, and so is the conversation with the user.
   at 390×844.
 - The sheet is a drawer (`drawer.js`): its handle pulls it down to a peek and
   the camera reframes after it settles (a timer, not transitionend: a drag can
-  end exactly where the slide would). OrbitControls caps the distance at 18,
-  so the expanded match view is limited by that cap, not by the zoom.
+  end exactly where the slide would). OrbitControls caps the distance at 26;
+  the match aims 1.0 + 2.35 dm below the grip so both elbows clear the sheet
+  in every state (check the elbow joints' screen y, not the labels).
 - The table is world-space and built to WAF (`render/stage.js`): the elbow pad's
   top is y = 0.14, the tabletop y = −0.37, the floor ~ −10.5. Cable posts stand
   on the tabletop or, past its edge, on the floor.
@@ -113,6 +117,8 @@ UI text is in Russian, and so is the conversation with the user.
   with split 0.5. At 0.4/0.6 the verdict moves in three of six technique pairs
   (top/side −7…+25%); hook/top is stable. The panel shows this range.
 - The force in the verdict is the contact force s·|W.F|; `newtons` is the scale s.
+- The humerus: side vs side twists it hardest, at the full internal-rotation
+  strength; in hook vs top the toproller's humerus bends more than it twists.
 - Hook against hook is held by the palms; top against top by fingers and thumbs;
   the top roll loads the hooker's fingers about three times as hard.
 - The grip slips only with strong arms on a grip on the fingers: for the lower hand

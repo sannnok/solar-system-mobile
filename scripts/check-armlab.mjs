@@ -387,6 +387,28 @@ for (const a of TECHNIQUES) {
 }
 expect(worstSplit < 0.02, 'Доля намерений в направлении (40/60): при обмене сторонами исход обратный', `до ${(worstSplit * 100).toFixed(1)}%`);
 
+
+// ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
+console.log('\nПлечевая кость');
+let worstTwist = 0;
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    const res = match(a.id, b.id);
+    for (const side of ['me', 'opp']) {
+      const ir = res[side].find((d) => d.joint === 'ir').torque;
+      worstTwist = Math.max(worstTwist, Math.abs(res.humerus[side].torsion - ir) / Math.max(ir, 1));
+    }
+  }
+}
+expect(worstTwist < 1e-6, 'Кручение плечевой кости в нижней трети — это и есть нагрузка внутренней ротации плеча', `расхождение до ${(worstTwist * 100).toExponential(1)}%`);
+const sideSide = match('side', 'side');
+const twistOf = (r) => r.humerus.me.torsion;
+expect(
+  twistOf(sideSide) > twistOf(match('hook', 'hook')) && twistOf(sideSide) > twistOf(match('top', 'top')) && Math.abs(twistOf(sideSide) - TYPICAL.shoulderIR) < 0.5,
+  'Боковое против бокового скручивает плечевую кость сильнее всего: на всю силу внутренней ротации',
+  `кручение ${twistOf(sideSide).toFixed(0)} Н·м (крюк/крюк ${twistOf(match('hook', 'hook')).toFixed(0)}, верх/верх ${twistOf(match('top', 'top')).toFixed(0)}), изгиб ${sideSide.humerus.me.bending.toFixed(0)} Н·м`,
+);
+
 // ── from the gym to the model (armwrestling/src/data/tests.js), and what it takes to win ──
 const T = await import('../armwrestling/src/data/tests.js');
 const { jointDemands } = await import('../armwrestling/src/data/mechanics.js');

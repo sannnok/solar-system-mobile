@@ -41,7 +41,7 @@
  */
 
 import * as THREE from 'three';
-import { Rig } from '../render/rig.js';
+import { Rig, withBody } from '../render/rig.js';
 import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 
@@ -157,6 +157,12 @@ const PATCH = [
   [1.15, 0.03],
 ];
 const DEPTH_Y = [1.0, 0.6]; // depth 0 → 1
+/**
+ * Where the humerus is read, dm above the elbow along the shaft: the distal
+ * third, where arm-wrestling fractures run and where Kruczyński et al. (2012)
+ * found the peak stress of the torsional load (about 115 mm above the elbow).
+ */
+const HUMERUS_SECTION = 1.15;
 const PINCH = 0.25; // key pinch as a share of the dynamometer grip
 const STRAP_Y = 0.42;
 const Y_RANGE = [0.25, 1.15];
@@ -374,6 +380,34 @@ export class MatchSolver {
     );
   }
 
+  /**
+   * What the humerus carries at HUMERUS_SECTION: everything distal to it — the
+   * other hand's wrench on this hand (F, M at the contact point) and the pad's
+   * push R at the elbow — taken about the section's centre on the shaft. The
+   * twist about the shaft is the internal-rotation load itself; the rest of
+   * the moment bends it. Newtons and newton-metres.
+   */
+  #humerus(side, pose, F, M, R, contact) {
+    side.rig.update(withBody(pose));
+    const shoulder = side.rig.upper.getWorldPosition(new THREE.Vector3());
+    const elbow = side.rig.forearm.getWorldPosition(new THREE.Vector3());
+    const axis = elbow.clone().sub(shoulder).normalize();
+    const at = elbow.clone().addScaledVector(axis, -HUMERUS_SECTION);
+    const moment = M.clone()
+      .add(contact.clone().sub(at).multiplyScalar(0.1).cross(F))
+      .add(elbow.clone().sub(at).multiplyScalar(0.1).cross(R));
+    const torsion = moment.dot(axis);
+    const force = F.clone().add(R);
+    const axial = force.dot(axis);
+    return {
+      at,
+      torsion: Math.abs(torsion),
+      bending: moment.clone().addScaledVector(axis, -torsion).length(),
+      axial,
+      shear: force.clone().addScaledVector(axis, -axial).length(),
+    };
+  }
+
   /** Effort wrench an athlete applies on the other's hand, per newton of pull. */
   #effort(side, tech, motion) {
     const F = new THREE.Vector3(...tech.pull).normalize().transformDirection(side.rig.root.matrixWorld);
@@ -535,6 +569,11 @@ export class MatchSolver {
       zones,
       // The pad's push on each elbow at that force, newtons (world).
       pads: { me: padMe.R.clone().multiplyScalar(s), opp: padOpp.R.clone().multiplyScalar(s) },
+      // What each humerus carries there, in its distal third.
+      humerus: {
+        me: this.#humerus(this.me, poseMe, W.F.clone().multiplyScalar(s), W.M.clone().multiplyScalar(s), padMe.R.clone().multiplyScalar(s), contact),
+        opp: this.#humerus(this.opp, poseOpp, W.F.clone().multiplyScalar(-s), W.M.clone().multiplyScalar(-s), padOpp.R.clone().multiplyScalar(s), contact),
+      },
       // s scales the contested wrench W, whose force part is shorter than a unit
       // where the two intents do not oppose fully; the hands press on each other
       // with s·|W.F|, and that is the force a match breaks at.

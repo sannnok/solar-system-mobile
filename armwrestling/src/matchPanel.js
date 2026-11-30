@@ -9,7 +9,10 @@ import { scrubbing } from './drawer.js';
 
 const $ = (id) => document.getElementById(id);
 const pct = (x) => `${Math.round(x * 100)}%`;
-const signed = (x) => `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))}%`;
+const signed = (x) => {
+  const p = Math.round(x * 100);
+  return p === 0 ? '0%' : `${p > 0 ? '+' : '−'}${Math.abs(p)}%`;
+};
 const num = (x) => String(Math.round(x * 100) / 100).replace('.', ',');
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -223,16 +226,16 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       list(el.opp, result.opp, winner !== 'opp');
       // Where the grip holds at that force (data/match.js, zones).
       const z = result.zones;
+      // Mine/his, kept short: the sheet must leave both elbows in frame.
       const n = (x) => Math.round(x / 9.81);
-      const parts = [`ладонь ${n(z.palm)}`];
-      if (result.grip.straps) parts.push(`ремень ${n(z.strap)}`);
-      else parts.push(`твои пальцы ${n(z.me)}`, `его ${n(z.opp)}`);
-      parts.push(`большие ${n(z.thumbs)} кг`);
-      // The pads: how hard each elbow is pressed in (the athlete leans on it to spare the shoulder and trunk).
-      const pads = result.pads;
+      const nm = (x) => Math.round(x);
+      const pads = result.pads; // how hard each elbow is pressed in
+      const bone = result.humerus; // the humerus in its distal third: a load, not a risk
+      const fingers = result.grip.straps ? `ремень ${n(z.strap)}` : `пальцы ${n(z.me)}/${n(z.opp)}`;
       el.zones.textContent =
-        `Хват держат: ${parts.join(' · ')}. ` +
-        `Локоть в подушку: ты ${n(Math.max(0, pads.me.y))}, он ${n(Math.max(0, pads.opp.y))} кг.`;
+        `Ты/он. Хват: ладонь ${n(z.palm)} · ${fingers} · большие ${n(z.thumbs)} кг. ` +
+        `Локоть в подушку ${n(Math.max(0, pads.me.y))}/${n(Math.max(0, pads.opp.y))} кг. ` +
+        `Плечевая кость: кручение ${nm(bone.me.torsion)}/${nm(bone.opp.torsion)}, изгиб ${nm(bone.me.bending)}/${nm(bone.opp.bending)} Н·м.`;
     },
 
     /**

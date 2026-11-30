@@ -270,7 +270,7 @@ function enterMatch() {
   solveMatch(true);
   // Aim at the grip, a little below it so both elbows stay in frame.
   const c = state.match.result.contact;
-  view.setShift([c.x, c.y - 0.7 - 2.35, c.z + 0.2], 1.1);
+  view.setShift([c.x, c.y - 1.0 - 2.35, c.z + 0.2], 1.1);
   view.go('side');
   ui.setView('side');
   telegram.haptic('select');

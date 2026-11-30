@@ -25,7 +25,7 @@ export class CameraRig {
       dampingFactor: 0.08,
       enablePan: false,
       minDistance: 4,
-      maxDistance: 18,
+      maxDistance: 26,
       rotateSpeed: 0.8,
     });
     this.tween = null;
