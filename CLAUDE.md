@@ -33,6 +33,14 @@ UI text is in Russian, and so is the conversation with the user.
   - The elbow is pinned on its pad: without `bx/by/bz` (metres) in the pose,
     the body goes wherever keeps the elbow there. Statics needs them spelled
     out (`withBody`), so a shoulder turn with the body held moves the elbow.
+  - `setSize({ upper, forearm, hand })` (cm, `BASE_SIZE` 30 / 26.2 / 19.9) moves the
+    elbow, wrist and pronation axis and scales the hand; bones and skin stretch in
+    `upperShape`/`foreShape`/`distalShape`; 'H', 'U', 'S', 'R' muscle points stretch
+    along y. Use `rig.withBody`/`rig.bodyOffset` (they know the upper arm's length).
+  - `solve({ sizeMe, sizeOpp })`: the elbows sit PAD_DISTANCE × the mean of
+    (forearm + hand) / base apart, so a scaled pair locks at the same angles.
+    The opponent's lengths: entered for "Мой соперник", mine for "Как ты" and
+    "+30%", the rig's own otherwise. Stored as `armlab.size`.
 - `data/mechanics.js` uses virtual work: `Q = F·∂P/∂q` by finite differences. The
   hand's angular velocity comes from spoke velocities, which is safe under the mirror.
   - Coordinates: `JOINTS` (arm) + `sflex, hadd` + `bx, by, bz` (the trunk holding
@@ -117,6 +125,9 @@ UI text is in Russian, and so is the conversation with the user.
   with split 0.5. At 0.4/0.6 the verdict moves in three of six technique pairs
   (top/side −7…+25%); hook/top is stable. The panel shows this range.
 - The force in the verdict is the contact force s·|W.F|; `newtons` is the scale s.
+- Arm lengths at equal maxima: a forearm 11% longer loses 7% in side vs side, a
+  hand 8% larger loses 13% in hook vs hook, the upper arm's length barely
+  matters (the elbow is on the pad); a pair 1.2× bigger holds 1/1.2 the force.
 - The humerus: side vs side twists it hardest, at the full internal-rotation
   strength; in hook vs top the toproller's humerus bends more than it twists.
 - Hook against hook is held by the palms; top against top by fingers and thumbs;

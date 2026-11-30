@@ -45,6 +45,7 @@ const G = 9.81;
 const CAPS_KEY = 'armlab.capacities';
 const OPP_KEY = 'armlab.opp.capacities';
 const ENTRIES_KEY = 'armlab.entries';
+const SIZE_KEY = 'armlab.size';
 
 telegram.init(BACKGROUND);
 
@@ -119,6 +120,7 @@ const state = {
   ownCaps: false,
   oppCaps: null, // a real opponent's maxima, for the "Мой соперник" profile
   entries: { me: null, opp: null }, // what each typed in: kg, reps, lever per action
+  size: { me: null, opp: null }, // each one's arm lengths, cm (null: the rig's own)
   match: {
     on: false,
     me: 'hook',
@@ -177,8 +179,11 @@ const maxima = createMaximaPanel({
   typical: TYPICAL,
   on: {
     close: () => setMaxima(false),
-    save(who, caps, entries) {
+    save(who, caps, entries, size) {
       state.entries[who] = entries;
+      state.size[who] = size;
+      telegram.storage.set(SIZE_KEY, JSON.stringify(state.size));
+      applySizes();
       if (who === 'me') {
         state.caps = caps;
         state.ownCaps = true;
@@ -205,18 +210,20 @@ const parse = (raw) => {
     return null; // a corrupt value just means typical maxima
   }
 };
-Promise.all([CAPS_KEY, OPP_KEY, ENTRIES_KEY].map((k) => telegram.storage.get(k))).then(([caps, opp, entries]) => {
+Promise.all([CAPS_KEY, OPP_KEY, ENTRIES_KEY, SIZE_KEY].map((k) => telegram.storage.get(k))).then(([caps, opp, entries, size]) => {
   const mine = parse(caps);
   const theirs = parse(opp);
   state.entries = { me: null, opp: null, ...(parse(entries) ?? {}) };
+  state.size = { me: null, opp: null, ...(parse(size) ?? {}) };
+  applySizes();
   if (mine) {
     state.caps = { ...TYPICAL, ...mine };
     state.ownCaps = true;
     weak.setCapacities(true);
   }
   if (theirs) state.oppCaps = { ...TYPICAL, ...theirs };
-  maxima.set('me', { caps: state.caps, entries: state.entries.me, own: Boolean(mine) });
-  maxima.set('opp', { caps: state.oppCaps ?? TYPICAL, entries: state.entries.opp, own: Boolean(theirs) });
+  maxima.set('me', { caps: state.caps, entries: state.entries.me, size: state.size.me, own: Boolean(mine) });
+  maxima.set('opp', { caps: state.oppCaps ?? TYPICAL, entries: state.entries.opp, size: state.size.opp, own: Boolean(theirs) });
   if (state.match.on && (mine || theirs)) solveMatch(true);
 });
 
@@ -292,15 +299,53 @@ function leaveMatch() {
   ui.setMode(state.mode);
 }
 
+/** The opponent's lengths: the entered ones for "Мой соперник", mine for "Как ты" and "+30%", the rig's own otherwise. */
+const oppSize = () => {
+  const p = state.match.profile;
+  if (p === 'custom') return state.size.opp;
+  return p === 'same' || p === 'stronger' ? state.size.me : null;
+};
+
 const matchSettings = () => {
   const m = state.match;
-  return { me: m.me, opp: m.opp, grip: { ...m.grip }, capsMe: state.caps, capsOpp: profileCaps(m.profile, state.caps, state.oppCaps) };
+  return {
+    me: m.me,
+    opp: m.opp,
+    grip: { ...m.grip },
+    capsMe: state.caps,
+    capsOpp: profileCaps(m.profile, state.caps, state.oppCaps),
+    sizeMe: state.size.me,
+    sizeOpp: oppSize(),
+  };
 };
+
+/**
+ * Give the drawn arms (and the exercise probe) their athletes' lengths. Each
+ * muscle's resting length is taken again, so a longer forearm does not read as
+ * a stretched muscle.
+ */
+const REST = { pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, grip: 0.95 };
+let sized = '';
+function applySizes() {
+  const key = JSON.stringify([state.size.me, oppSize()]);
+  if (key === sized) return;
+  sized = key;
+  for (const [r, sys, size] of [[rig, muscles, state.size.me], [oppRig, oppMuscles, oppSize()]]) {
+    r.setSize(size ?? {});
+    const pose = r.pose;
+    r.update(REST);
+    sys.captureRest();
+    r.update(pose);
+  }
+  ghost.setSize(state.size.me ?? {});
+  probe.setSize(state.size.me ?? {});
+}
 
 /** Solve the lock-up and show it; `sweeps` also redraws the grip curves (a few dozen solves). */
 function solveMatch(sweeps = false) {
   const m = state.match;
   stopBreak();
+  applySizes();
   const result = solver.solve(matchSettings());
   m.result = result;
   // While a slider is being dragged the arms follow at once and the fingers

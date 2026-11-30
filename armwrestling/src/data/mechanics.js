@@ -18,7 +18,7 @@
  */
 
 import * as THREE from 'three';
-import { HANDLE, withBody } from '../render/rig.js';
+import { HANDLE } from '../render/rig.js';
 import { linprog } from './lp.js';
 import { ACTIONS } from './strength.js';
 
@@ -50,7 +50,7 @@ export function resistanceDirection(rig, resist, target = new THREE.Vector3()) {
 
 /** Generalised force on every coordinate of a unit force with fixed `direction` at hand-local `point`. */
 export function virtualWork(rig, pose, point, direction) {
-  pose = withBody(pose);
+  pose = rig.withBody(pose);
   const at = (p) => {
     rig.update(p);
     return rig.hand.localToWorld(point.clone());
@@ -97,7 +97,7 @@ export function jointDemands(rig, pose, resist, newtons, capacities) {
 
 /** How the elbow moves per unit of each coordinate that moves it (world, rig units). */
 export function elbowMotion(rig, pose) {
-  pose = withBody(pose);
+  pose = rig.withBody(pose);
   const at = (p) => {
     rig.update(p);
     return rig.forearm.getWorldPosition(new THREE.Vector3());
@@ -192,7 +192,7 @@ const WORLD_AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new 
  * where turning an axis vector would flip its sense.
  */
 export function handMotion(rig, pose, point) {
-  pose = withBody(pose);
+  pose = rig.withBody(pose);
   rig.update(pose);
   const centre = rig.hand.localToWorld(point.clone());
   const locals = [point.clone(), ...WORLD_AXES.map((a) => rig.hand.worldToLocal(centre.clone().addScaledVector(a, SPOKE)))];

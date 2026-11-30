@@ -3,9 +3,18 @@
  * opponent does — turned into the model's maxima (data/tests.js). One row per
  * action: kg × reps on a lever for the arm, a reading in kg for the grip and
  * the trunk, N·m for the shoulder's swing. Each row shows the maximum it gives.
+ * Above them, the athlete's lengths: upper arm, forearm and hand, in cm —
+ * they set the levers the statics works with (render/rig.js, setSize).
  */
 
+import { BASE_SIZE } from './render/rig.js';
 import { defaultLevers, entryFromMax, maxFromEntry, oneRepMax, testOf } from './data/tests.js';
+
+const SIZES = [
+  ['upper', 'Плечо', 'от центра плечевого сустава (выступ сбоку) до локтевого сгиба'],
+  ['forearm', 'Предплечье', 'от локтевого сгиба до запястной складки'],
+  ['hand', 'Кисть', 'от запястной складки до кончика среднего пальца'],
+];
 
 const $ = (id) => document.getElementById(id);
 const fmt = (n, digits = 1) => (Math.round(n * 10 ** digits) / 10 ** digits).toString().replace('.', ',');
@@ -26,7 +35,27 @@ export function createMaximaPanel({ actions, typical, on }) {
   };
   const levers = defaultLevers();
   let who = 'me';
-  const sets = { me: null, opp: null }; // { caps, entries } per athlete
+  const sets = { me: null, opp: null }; // { caps, entries, size } per athlete
+
+  // The lengths first: they change every lever.
+  const sizeHead = document.createElement('p');
+  sizeHead.className = 'mx__group';
+  sizeHead.textContent = 'Размеры руки, см';
+  el.list.append(sizeHead);
+  const sizes = new Map(
+    SIZES.map(([key, name, how]) => {
+      const row = document.createElement('div');
+      row.className = 'mx__row';
+      row.innerHTML =
+        '<div class="mx__head"><span class="mx__name"></span><output class="mx__out"></output></div><p class="mx__how"></p>' +
+        '<div class="mx__inputs"><label class="mx__in mx__kg"><input type="number" inputmode="decimal" min="0" step="any" /><span>см</span></label></div>';
+      row.querySelector('.mx__name').textContent = name;
+      row.querySelector('.mx__how').textContent = how;
+      row.querySelector('.mx__out').textContent = `обычно ${String(BASE_SIZE[key]).replace('.', ',')}`;
+      el.list.append(row);
+      return [key, row.querySelector('input')];
+    }),
+  );
 
   // One row per action, under its group's heading.
   let group = null;
@@ -92,6 +121,7 @@ export function createMaximaPanel({ actions, typical, on }) {
   };
 
   const fill = (set) => {
+    for (const [key, input] of sizes) input.value = String(set?.size?.[key] ?? BASE_SIZE[key]);
     for (const [id, r] of rows) {
       const entry = set?.entries?.[id] ?? entryFromMax(id, set?.caps?.[id] ?? typical[id]);
       if (r.kg) r.kg.value = entry.kg !== undefined ? fmt(entry.kg).replace(',', '.') : '';
@@ -127,8 +157,14 @@ export function createMaximaPanel({ actions, typical, on }) {
       caps[id] = entry ? maxFromEntry(id, entry) : typical[id];
       if (!(caps[id] > 0)) caps[id] = typical[id];
     }
-    sets[who] = { caps, entries, own: true };
-    on.save(who, caps, entries);
+    const size = {};
+    for (const [key, input] of sizes) {
+      const v = num(input);
+      // Lengths outside what a human arm has are a typo: keep the usual one.
+      size[key] = v && v > BASE_SIZE[key] * 0.6 && v < BASE_SIZE[key] * 1.5 ? v : BASE_SIZE[key];
+    }
+    sets[who] = { caps, entries, size, own: true };
+    on.save(who, caps, entries, size);
     pick(who);
   });
 
@@ -143,7 +179,7 @@ export function createMaximaPanel({ actions, typical, on }) {
     hide() {
       el.card.hidden = true;
     },
-    /** What is stored for an athlete: { caps, entries, own }. */
+    /** What is stored for an athlete: { caps, entries, size, own }. */
     set(w, set) {
       sets[w] = set;
       if (!el.card.hidden && who === w) pick(w);

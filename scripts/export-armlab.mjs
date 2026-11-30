@@ -35,7 +35,7 @@ register(
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = (p) => pathToFileURL(join(root, 'armwrestling/src', p)).href;
-const { Rig, bodyOffset, UPPER_LEN, SHOULDER, ELBOW, WRIST } = await import(src('render/rig.js'));
+const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST } = await import(src('render/rig.js'));
 const { TABLE } = await import(src('render/stage.js'));
 const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
 const { MUSCLES } = await import(src('data/anatomy.js'));
@@ -272,7 +272,7 @@ const row = (settings, meta) => {
     return d ? r(d[key], 5) : 0;
   };
   const bo = (pose) => {
-    const b = bodyOffset(pose);
+    const b = solver.me.rig.bodyOffset(pose); // the grid keeps the rig's own lengths for both
     return [b.bx, b.by, b.bz].map((v) => r(v * 100, 2));
   };
   rows.push([
@@ -387,6 +387,33 @@ table(
     ['lever_m', 'м', 'плечо рычага теста'],
   ],
   needRows,
+);
+
+// ── arm lengths: mine changed, the opponent's the rig's own ──────────────────
+const sizeRows = [];
+for (const [a, b] of [['hook', 'hook'], ['hook', 'top'], ['top', 'top'], ['side', 'side']]) {
+  for (const [key, values] of [['upper', [27, 30, 33]], ['forearm', [24, 26.2, 29]], ['hand', [18.5, 19.9, 21.5]]]) {
+    for (const v of values) {
+      const res = solver.solve({ me: a, opp: b, grip: { ...M.DEFAULT_GRIP, rotation: M.naturalRotation(a, b) }, capsMe: TYPICAL, capsOpp: TYPICAL, sizeMe: { [key]: v } });
+      sizeRows.push([a, b, key, v, BASE_SIZE[key], r(res.margin, 5), r(res.kg, 3), r(res.elbows * 10, 2), res.me[0].action.id, res.opp[0].action.id]);
+    }
+  }
+}
+table(
+  'sizes',
+  [
+    ['me', '', 'твоя техника'],
+    ['opp', '', 'техника соперника'],
+    ['length', '', 'какая длина изменена у тебя: upper плечо, forearm предплечье, hand кисть'],
+    ['value_cm', 'см', 'твоя длина'],
+    ['base_cm', 'см', 'длина модели (у соперника)'],
+    ['margin', 'доля', 'перевес при одинаковых максимумах'],
+    ['contact_kg', 'кг', 'сила в замке в момент срыва'],
+    ['elbows_cm', 'см', 'расстояние между локтями: растёт с суммой длин предплечья и кисти'],
+    ['first_me', '', 'первое звено у тебя'],
+    ['first_opp', '', 'первое звено у соперника'],
+  ],
+  sizeRows,
 );
 
 // ── exercises through the rep ──────────────────────────────────────────────

@@ -41,7 +41,7 @@
  */
 
 import * as THREE from 'three';
-import { Rig, withBody } from '../render/rig.js';
+import { BASE_SIZE, Rig } from '../render/rig.js';
 import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 
@@ -388,7 +388,7 @@ export class MatchSolver {
    * the moment bends it. Newtons and newton-metres.
    */
   #humerus(side, pose, F, M, R, contact) {
-    side.rig.update(withBody(pose));
+    side.rig.update(side.rig.withBody(pose));
     const shoulder = side.rig.upper.getWorldPosition(new THREE.Vector3());
     const elbow = side.rig.forearm.getWorldPosition(new THREE.Vector3());
     const axis = elbow.clone().sub(shoulder).normalize();
@@ -456,17 +456,26 @@ export class MatchSolver {
   /**
    * Solve a lock-up. `grip` is { depth, height, rotation, straps } (see
    * DEFAULT_GRIP); `pad: false` takes the elbow pads away, to compare;
-   * `split` weighs the two intents in the contested direction (0.5: even).
+   * `split` weighs the two intents in the contested direction (0.5: even);
+   * `sizeMe`, `sizeOpp` are each athlete's lengths in cm (render/rig.js, BASE_SIZE).
    * Everything returned is in world space.
    */
-  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true, split = 0.5 }) {
+  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true, split = 0.5, sizeMe = null, sizeOpp = null }) {
     const techMe = TECHNIQUES.find((t) => t.id === me);
     const techOpp = TECHNIQUES.find((t) => t.id === opp);
     const g = { ...DEFAULT_GRIP, ...grip };
     const at = gripPoints(g);
 
+    // 0. Each athlete's lengths. The elbows sit as far apart as the forearms and hands
+    // reach, so a pair twice the size locks at the same angles.
+    const sizes = { me: { ...BASE_SIZE, ...(sizeMe ?? {}) }, opp: { ...BASE_SIZE, ...(sizeOpp ?? {}) } };
+    this.me.rig.setSize(sizes.me);
+    this.opp.rig.setSize(sizes.opp);
+    const reach = (z) => z.forearm + z.hand;
+    const elbows = (PAD_DISTANCE * (reach(sizes.me) + reach(sizes.opp))) / (2 * reach(BASE_SIZE));
+
     // 1. Lock: both arms settle into one grip, then a tiny shift closes any rounding gap.
-    this.opp.outer.position.set(0, 0, PAD_DISTANCE);
+    this.opp.outer.position.set(0, 0, elbows);
     this.opp.outer.updateMatrixWorld(true);
     const targetMe = toRad(techMe.pose);
     const targetOpp = toRad(techOpp.pose);
@@ -553,6 +562,8 @@ export class MatchSolver {
 
     return {
       grip: g,
+      sizes,
+      elbows,
       at,
       poses: { me: toDeg(poseMe), opp: toDeg(poseOpp), meRad: poseMe, oppRad: poseOpp },
       targets: { me: targetMe, opp: targetOpp },
@@ -639,6 +650,8 @@ export class MatchSolver {
     const loser = result.sMe <= result.sOpp ? 'me' : 'opp';
     const winner = loser === 'me' ? 'opp' : 'me';
     const link = result[loser][0];
+    this.me.rig.setSize(result.sizes.me);
+    this.opp.rig.setSize(result.sizes.opp);
     this.opp.outer.position.copy(result.offset);
     this.opp.outer.updateMatrixWorld(true);
     const start = { me: { ...result.poses.meRad }, opp: { ...result.poses.oppRad } };

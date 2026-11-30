@@ -272,7 +272,7 @@ expect(
 // The press: shoulder up over the hand and behind it, the triceps pushes.
 const pressSide = versus('press', 'side');
 const ext = pressSide.me.find((d) => d.joint === 'elbow');
-const lift = bodyOffset(pressSide.poses.meRad).by * 100;
+const lift = solver.me.rig.bodyOffset(pressSide.poses.meRad).by * 100;
 expect(
   ext.action.id === 'elbowExt' && ext.share > 0.2 && lift > 3,
   'Пресс: плечо поднято над кистью, работает трицепс',
@@ -311,7 +311,7 @@ expect(
 // read off the hand's world rotation matrix: τ_q = ω_q · (M + r × F), plus the pad's force for the
 // coordinates that move the elbow, and the trunk's from F + R along the body's axes.
 console.log('\nРавновесие (Ньютон–Эйлер)');
-const { withBody, RADIAL_HEAD } = await import('../armwrestling/src/render/rig.js');
+const { RADIAL_HEAD } = await import('../armwrestling/src/render/rig.js');
 const omegaOf = (rig, pose, q, eps = 1e-4) => {
   const rot = (p) => {
     rig.update(p);
@@ -335,7 +335,7 @@ for (const a of TECHNIQUES) {
         const rig = solver[side].rig;
         solver.opp.outer.position.copy(res.offset);
         solver.opp.outer.updateMatrixWorld(true);
-        const pose = withBody(res.poses[`${side}Rad`]);
+        const pose = rig.withBody(res.poses[`${side}Rad`]);
         rig.update(pose);
         const F = res.wrench.F.clone().multiplyScalar(sign * res.newtons);
         const Mo = res.wrench.M.clone().multiplyScalar(sign * res.newtons);
@@ -387,6 +387,32 @@ for (const a of TECHNIQUES) {
 }
 expect(worstSplit < 0.02, 'Доля намерений в направлении (40/60): при обмене сторонами исход обратный', `до ${(worstSplit * 100).toFixed(1)}%`);
 
+
+
+// ── anthropometry: each athlete's lengths set the levers (render/rig.js, setSize) ──
+console.log('\nРазмеры руки');
+const { BASE_SIZE } = await import('../armwrestling/src/render/rig.js');
+const sized = (a, b, sizeMe, sizeOpp) =>
+  solver.solve({ me: a, opp: b, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(a, b) }, capsMe: TYPICAL, capsOpp: TYPICAL, sizeMe, sizeOpp });
+const times = (k) => Object.fromEntries(Object.entries(BASE_SIZE).map(([key, v]) => [key, v * k]));
+let worstTwin = 0;
+for (const k of [0.9, 1.15]) for (const t of TECHNIQUES) worstTwin = Math.max(worstTwin, Math.abs(sized(t.id, t.id, times(k), times(k)).margin));
+expect(worstTwin < 0.005, 'Два одинаковых спортсмена любого роста — ничья', `перевес до ${(worstTwin * 100).toFixed(2)}% при ×0,9 и ×1,15`);
+const forceRatio = ['hook', 'side'].map((t) => sized(t, t, times(1.2), times(1.2)).kg / sized(t, t).kg);
+expect(
+  forceRatio.every((x) => Math.abs(x * 1.2 - 1) < 0.02),
+  'Пара в 1,2 раза крупнее при тех же максимумах держит в 1,2 раза меньшую силу: рычаги длиннее',
+  `крюк/крюк ×${forceRatio[0].toFixed(3)}, боковое/боковое ×${forceRatio[1].toFixed(3)} (1/1,2 = 0,833)`,
+);
+const longForearm = sized('side', 'side', { forearm: 29 }).margin;
+const bigHand = sized('hook', 'hook', { hand: 21.5 }).margin;
+expect(
+  longForearm < -0.03 && bigHand < -0.05,
+  'При той же силе длинное предплечье проигрывает в боковом, а крупная кисть — когда решает кисть',
+  `предплечье 29 см вместо 26,2: ${pct(longForearm)}; кисть 21,5 вместо 19,9 в крюке: ${pct(bigHand)}`,
+);
+const longUpper = Math.max(...TECHNIQUES.map((t) => Math.abs(sized(t.id, t.id, { upper: 33 }).margin)));
+expect(longUpper < 0.01, 'Длина плеча на исход почти не влияет: локоть стоит на подушке', `плечо 33 см вместо 30: перевес до ${(longUpper * 100).toFixed(1)}%`);
 
 // ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
 console.log('\nПлечевая кость');

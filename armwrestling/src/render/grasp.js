@@ -47,13 +47,15 @@ function capsules(digit, out = []) {
   digit.joints.forEach((joint, i) => {
     const a = new THREE.Vector3().setFromMatrixPosition(joint.matrixWorld);
     const b = new THREE.Vector3(0, digit.lens[i], 0).applyMatrix4(joint.matrixWorld);
-    out.push({ a, b, r: digit.radii[i] * SLACK, m: a.clone().add(b).multiplyScalar(0.5), h: digit.lens[i] / 2 });
+    // A digit of a scaled hand (Rig.setSize) is that much thicker and longer.
+    const k = digit.scale ?? 1;
+    out.push({ a, b, r: digit.radii[i] * SLACK * k, m: a.clone().add(b).multiplyScalar(0.5), h: (digit.lens[i] / 2) * k });
   });
   return out;
 }
 
 function palm(rig) {
-  return PALM.map((s) => ({ c: rig.hand.localToWorld(s.at.clone()), r: s.r }));
+  return PALM.map((s) => ({ c: rig.hand.localToWorld(s.at.clone()), r: s.r * rig.k.hand }));
 }
 
 /** Squared distance from point p to segment ab. */
@@ -257,7 +259,7 @@ function restOn(t, o, pad) {
     const b = new THREE.Vector3(0, o.lens[i], 0).applyMatrix4(o.joints[i].matrixWorld);
     const c = new THREE.Line3(a, b).closestPointToPoint(pad, true, new THREE.Vector3());
     const d = pad.clone().sub(c);
-    const off = d.length() - (t.radii[2] + o.radii[i]) * 0.95;
+    const off = d.length() - (t.radii[2] * (t.scale ?? 1) + o.radii[i] * (o.scale ?? 1)) * 0.95;
     const wrong = Math.max(0, -d.normalize().dot(backOf(o, i)));
     const cost = off * off + wrong * wrong * 0.1;
     if (!best || cost < best.cost) best = { off, wrong, cost };

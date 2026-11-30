@@ -55,6 +55,14 @@ export const ULNAR_HEAD = v3(-0.02, 2.5, 0.2);
 export const PRON_AXIS = ULNAR_HEAD.clone().sub(RADIAL_HEAD).normalize();
 export const WRIST = v3(0, 2.62, 0);
 
+/**
+ * The rig's own lengths, cm: shoulder to elbow, elbow to wrist, wrist to the
+ * tip of the middle finger. An athlete's own lengths scale it (Rig.setSize):
+ * the upper arm and the forearm stretch along their bones, the hand scales as
+ * a whole — and with them every lever the statics uses.
+ */
+export const BASE_SIZE = { upper: 30, forearm: 26.2, hand: 19.9 };
+
 /** The handle runs across the fist, thumb end at −z. */
 export const HANDLE = {
   center: v3(-0.25, 0.97, 0),
@@ -125,16 +133,16 @@ function humerus(p, target) {
  * whose elbow stays on the pad. Statics needs it spelled out: then a turn of
  * the shoulder with the body held moves the elbow, and the pad can push back.
  */
-export function bodyOffset(pose) {
-  const hv = _hv.set(0, UPPER_LEN, 0).applyQuaternion(humerus(pose, _qh));
+export function bodyOffset(pose, upperLen = UPPER_LEN) {
+  const hv = _hv.set(0, upperLen, 0).applyQuaternion(humerus(pose, _qh));
   return { bx: (ELBOW.x - hv.x - SHOULDER.x) / 10, by: (ELBOW.y - hv.y - SHOULDER.y) / 10, bz: (ELBOW.z - hv.z - SHOULDER.z) / 10 };
 }
 
 /** A pose with the shoulder's swing and the body spelled out (see bodyOffset), unless they already are. */
-export function withBody(pose) {
+export function withBody(pose, upperLen = UPPER_LEN) {
   if (pose.bx !== undefined && pose.sflex !== undefined && pose.hadd !== undefined) return pose;
   const full = { sflex: 0, hadd: 0, ...pose };
-  return pose.bx === undefined ? { ...full, ...bodyOffset(full) } : full;
+  return pose.bx === undefined ? { ...full, ...bodyOffset(full, upperLen) } : full;
 }
 
 export class Rig {
@@ -163,6 +171,19 @@ export class Rig {
     this.upper.add(this.forearm);
     this.forearm.add(this.distal);
     this.distal.add(this.hand);
+    // The bones' and skin's own groups, stretched along the limb for an athlete's lengths.
+    this.upperShape = new THREE.Group();
+    this.foreShape = new THREE.Group();
+    this.distalShape = new THREE.Group();
+    this.upper.add(this.upperShape);
+    this.forearm.add(this.foreShape);
+    this.distal.add(this.distalShape);
+    this.size = { ...BASE_SIZE };
+    this.k = { upper: 1, forearm: 1, hand: 1 };
+    this.upperLen = UPPER_LEN;
+    this.radialHead = RADIAL_HEAD.clone();
+    this.pronAxis = PRON_AXIS.clone();
+    this.pose = null;
 
     this.layers = { bones: [], skin: [], gear: [] };
     this.pron = 0;
@@ -174,8 +195,46 @@ export class Rig {
       this.update({ pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, grip: 0.95 });
       return;
     }
+    this.#build(tone);
+  }
 
-    if (ghost) {
+  /**
+   * An athlete's lengths, cm ({ upper, forearm, hand }, any of them): the
+   * elbow, the wrist, the pronation axis and the hand move with them, so every
+   * lever does. The bones and skin stretch to match.
+   */
+  setSize(size = {}) {
+    this.size = { ...BASE_SIZE, ...size };
+    const k = (this.k = {
+      upper: this.size.upper / BASE_SIZE.upper,
+      forearm: this.size.forearm / BASE_SIZE.forearm,
+      hand: this.size.hand / BASE_SIZE.hand,
+    });
+    this.upperLen = UPPER_LEN * k.upper;
+    this.forearm.position.set(0, this.upperLen, 0);
+    this.radialHead.set(RADIAL_HEAD.x, RADIAL_HEAD.y * k.forearm, RADIAL_HEAD.z);
+    this.pronAxis.set(ULNAR_HEAD.x, ULNAR_HEAD.y * k.forearm, ULNAR_HEAD.z).sub(this.radialHead).normalize();
+    this.hand.position.set(WRIST.x, WRIST.y * k.forearm, WRIST.z);
+    this.hand.scale.setScalar(k.hand);
+    this.upperShape.scale.y = k.upper;
+    this.foreShape.scale.y = k.forearm;
+    this.distalShape.scale.y = k.forearm;
+    for (const d of this.digits) d.scale = k.hand;
+    this.update(this.pose ?? { pron: 0, flex: 0, dev: 0, elbow: 0, ir: 0, grip: 0.95 });
+    return this;
+  }
+
+  /** bodyOffset and withBody for this rig's upper arm. */
+  bodyOffset(pose) {
+    return bodyOffset(pose, this.upperLen);
+  }
+
+  withBody(pose) {
+    return withBody(pose, this.upperLen);
+  }
+
+  #build(tone) {
+    if (this.ghost) {
       const red = 0xff3d5a;
       this.materials = {
         bone: createRimMaterial({ color: red, base: 0.22, strength: 1.2, power: 1.5 }),
@@ -205,8 +264,9 @@ export class Rig {
    * world matrix. Without bx/by/bz the body follows the elbow pin.
    */
   update(p) {
+    this.pose = p;
     humerus(p, this.upper.quaternion);
-    if (p.bx === undefined) this.body.position.copy(ELBOW).sub(_hv.set(0, UPPER_LEN, 0).applyQuaternion(this.upper.quaternion));
+    if (p.bx === undefined) this.body.position.copy(ELBOW).sub(_hv.set(0, this.upperLen, 0).applyQuaternion(this.upper.quaternion));
     else this.body.position.set(SHOULDER.x + 10 * p.bx, SHOULDER.y + 10 * p.by, SHOULDER.z + 10 * p.bz);
     // The trunk leans about the hips to carry the shoulder there.
     _c.copy(this.body.position).sub(SHOULDER);
@@ -214,9 +274,10 @@ export class Rig {
     this.forearm.quaternion.setFromAxisAngle(AX, p.elbow).multiply(qForeRel);
 
     // Rotate about the axis through the radial head: T(P)·R·T(−P).
-    _m.makeRotationAxis(PRON_AXIS, p.pron);
-    _v.copy(RADIAL_HEAD).applyMatrix4(_m);
-    _m.setPosition(RADIAL_HEAD.x - _v.x, RADIAL_HEAD.y - _v.y, RADIAL_HEAD.z - _v.z);
+    const head = this.radialHead;
+    _m.makeRotationAxis(this.pronAxis, p.pron);
+    _v.copy(head).applyMatrix4(_m);
+    _m.setPosition(head.x - _v.x, head.y - _v.y, head.z - _v.z);
     this.distal.matrix.copy(_m);
 
     this.hand.quaternion.setFromAxisAngle(AZ, p.flex).multiply(_q.setFromAxisAngle(AX, -p.dev));
@@ -241,13 +302,17 @@ export class Rig {
     if (frame[0] === 'D') return target.copy(local).applyMatrix4(this.#phalanx(frame).matrixWorld);
     switch (frame) {
       case 'H':
-        return target.copy(local).applyMatrix4(this.upper.matrixWorld);
+        target.copy(local).y *= this.k.upper;
+        return target.applyMatrix4(this.upper.matrixWorld);
       case 'U':
-        return target.copy(local).applyMatrix4(this.forearm.matrixWorld);
+        target.copy(local).y *= this.k.forearm;
+        return target.applyMatrix4(this.forearm.matrixWorld);
       case 'S':
-        return this.twist(local, target).applyMatrix4(this.forearm.matrixWorld);
+        this.twist(local, target).y *= this.k.forearm;
+        return target.applyMatrix4(this.forearm.matrixWorld);
       case 'R':
-        return target.copy(local).applyMatrix4(this.distal.matrixWorld);
+        target.copy(local).y *= this.k.forearm;
+        return target.applyMatrix4(this.distal.matrixWorld);
       case 'M':
         return target.copy(local).applyMatrix4(this.hand.matrixWorld);
       case 'T':
@@ -363,15 +428,15 @@ export class Rig {
     const bone = (parent, mesh) => this.#add('bones', parent, mesh);
 
     // Humerus, its head and the condyles at the elbow.
-    bone(this.upper, ellipsoid(v3(0, 0.02, -0.02), v3(0.27, 0.27, 0.27), h, 18));
-    bone(this.upper, boneBetween(v3(0, 0.12, 0), v3(0, 2.88, 0.02), 0.17, 0.095, 0.16, h));
-    bone(this.upper, capsuleBetween(v3(-0.26, 2.97, 0.02), v3(0.3, 2.97, 0), 0.12, h));
-    bone(this.upper, ellipsoid(v3(0.35, 2.92, -0.03), v3(0.09, 0.09, 0.09), h, 12));
-    bone(this.upper, ellipsoid(v3(-0.29, 2.92, 0), v3(0.07, 0.07, 0.07), h, 12));
+    bone(this.upperShape, ellipsoid(v3(0, 0.02, -0.02), v3(0.27, 0.27, 0.27), h, 18));
+    bone(this.upperShape, boneBetween(v3(0, 0.12, 0), v3(0, 2.88, 0.02), 0.17, 0.095, 0.16, h));
+    bone(this.upperShape, capsuleBetween(v3(-0.26, 2.97, 0.02), v3(0.3, 2.97, 0), 0.12, h));
+    bone(this.upperShape, ellipsoid(v3(0.35, 2.92, -0.03), v3(0.09, 0.09, 0.09), h, 12));
+    bone(this.upperShape, ellipsoid(v3(-0.29, 2.92, 0), v3(0.07, 0.07, 0.07), h, 12));
 
     // Ulna stays with the forearm; the radius turns with the hand.
-    bone(this.forearm, boneBetween(v3(-0.07, -0.24, -0.09), ULNAR_HEAD.clone(), 0.14, 0.058, 0.08, m));
-    bone(this.distal, boneBetween(v3(0.2, -0.02, -0.02), v3(0, 2.54, -0.17), 0.1, 0.062, 0.15, m));
+    bone(this.foreShape, boneBetween(v3(-0.07, -0.24, -0.09), ULNAR_HEAD.clone(), 0.14, 0.058, 0.08, m));
+    bone(this.distalShape, boneBetween(v3(0.2, -0.02, -0.02), v3(0, 2.54, -0.17), 0.1, 0.062, 0.15, m));
 
     // Clavicle, for a sense of where the body is. The ghost is only an arm.
     if (!this.ghost) bone(this.torso, boneBetween(v3(-1.35, 0.28, 0.35), v3(-0.1, 0.33, 0.06), 0.07, 0.05, 0.08, m));
@@ -391,15 +456,15 @@ export class Rig {
 
     const uRx = keyed([[0, 0.6], [0.3, 0.5], [0.7, 0.46], [0.92, 0.42], [1, 0.36]]);
     const uRz = keyed([[0, 0.6], [0.3, 0.55], [0.7, 0.5], [0.92, 0.42], [1, 0.36]]);
-    skin(this.upper, new THREE.Mesh(
+    skin(this.upperShape, new THREE.Mesh(
       ellipseTube((s) => ({ y: -0.1 + s * 3.25, cx: 0, cz: 0, rx: uRx(s), rz: uRz(s) }), 32, 28),
       mat,
     ));
-    skin(this.upper, ellipsoid(v3(-0.05, 0.05, 0), v3(0.66, 0.62, 0.62), mat));
+    skin(this.upperShape, ellipsoid(v3(-0.05, 0.05, 0), v3(0.66, 0.62, 0.62), mat));
 
     const fRx = keyed([[0, 0.36], [0.1, 0.5], [0.34, 0.55], [0.62, 0.44], [0.86, 0.32], [1, 0.27]]);
     const fRz = keyed([[0, 0.4], [0.1, 0.5], [0.34, 0.5], [0.62, 0.42], [0.86, 0.36], [1, 0.36]]);
-    const forearm = skin(this.forearm, new THREE.Mesh(
+    const forearm = skin(this.foreShape, new THREE.Mesh(
       ellipseTube((s) => ({ y: -0.3 + s * 2.96, cx: 0.02, cz: 0.02, rx: fRx(s), rz: fRz(s) }), 40, 28),
       mat,
     ));
