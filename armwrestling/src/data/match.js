@@ -44,6 +44,7 @@ import * as THREE from 'three';
 import { BASE_SIZE, Rig } from '../render/rig.js';
 import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
+import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
 
 export const PAD_DISTANCE = 3.2; // dm, elbow to elbow
 const DEG = Math.PI / 180;
@@ -522,8 +523,10 @@ export class MatchSolver {
     const perOpp = wrenchTorques(motionOpp, W.F.clone().negate(), W.M.clone().negate());
     const fingers = this.#fingers(W, poseMe, poseOpp, at, { me: capsMe, opp: capsOpp });
     // 5. The shoulder and the trunk, each elbow on its pad (per newton: everything scales with W).
-    const padMe = padLinks(perMe, elbowMotion(this.me.rig, poseMe), capsMe, { pad });
-    const padOpp = padLinks(perOpp, elbowMotion(this.opp.rig, poseOpp), capsOpp, { pad });
+    const elbowMe = elbowMotion(this.me.rig, poseMe);
+    const elbowOpp = elbowMotion(this.opp.rig, poseOpp);
+    const padMe = padLinks(perMe, elbowMe, capsMe, { pad });
+    const padOpp = padLinks(perOpp, elbowOpp, capsOpp, { pad });
     const links = (per, caps, finger, pad, s) => {
       const list = demandsFromTorques(
         Object.fromEntries(JOINTS.map((q) => [q, per[q] * s])),
@@ -593,11 +596,38 @@ export class MatchSolver {
       kg: (s * W.F.length()) / G,
       sMe,
       sOpp,
+      // Per unit of the contested load, for the muscle layer (muscles()).
+      unit: { per: { me: perMe, opp: perOpp }, elbow: { me: elbowMe, opp: elbowOpp } },
       margin,
       winner: Math.abs(margin) < 0.03 ? 'even' : margin > 0 ? 'me' : 'opp',
       me: links(perMe, capsMe, fingers.me, padMe, s),
       opp: links(perOpp, capsOpp, fingers.opp, padOpp, s),
     };
+  }
+
+  /**
+   * The same lock held by muscles instead of independent joint maxima
+   * (muscleModel.js): each athlete's muscles calibrated to his maxima, their
+   * moment arms at his pose in the lock, the load shared by min/max with the
+   * pad, the trunk and the fingers. Returns each one's limit (the scale of W
+   * he holds), every muscle's activation at it, how well the calibration met
+   * his maxima, and the margin.
+   */
+  muscles(result, { capsMe, capsOpp }) {
+    const out = {};
+    for (const side of ['me', 'opp']) {
+      const rig = this[side].rig;
+      const caps = { ...TYPICAL, ...(side === 'me' ? capsMe : capsOpp) };
+      rig.setSize(result.sizes[side]);
+      const { strengths, fit } = calibrate(rig, caps);
+      const arms = momentArms(rig, result.poses[`${side}Rad`]);
+      const finger = result.fingers[side];
+      const grip = result.grip.straps ? 0 : finger.load / finger.max;
+      const hold = holdWithMuscles({ pulls: result.unit.per[side], elbow: result.unit.elbow[side], arms, strengths, caps, grip });
+      out[side] = { ...hold, fit, strengths, grip: grip * (hold?.limit ?? 0) };
+    }
+    out.margin = out.me && out.opp ? out.me.limit / out.opp.limit - 1 : null;
+    return out;
   }
 
   /**

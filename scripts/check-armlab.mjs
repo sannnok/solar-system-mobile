@@ -414,6 +414,75 @@ expect(
 const longUpper = Math.max(...TECHNIQUES.map((t) => Math.abs(sized(t.id, t.id, { upper: 33 }).margin)));
 expect(longUpper < 0.01, 'Длина плеча на исход почти не влияет: локоть стоит на подушке', `плечо 33 см вместо 30: перевес до ${(longUpper * 100).toFixed(1)}%`);
 
+
+// ── the muscle layer (armwrestling/src/data/muscleModel.js): a draft, not shown in the app ──
+console.log('\nМышцы (черновик)');
+const MM = await import('../armwrestling/src/data/muscleModel.js');
+const muscleRig = new Rig({ probe: true });
+// Textbook actions of the forearm's and wrist's muscles: + drives the coordinate up.
+const ANATOMY_SIGNS = {
+  biceps: { elbow: 1, pron: -1 },
+  brachialis: { elbow: 1 },
+  brachioradialis: { elbow: 1 },
+  triceps: { elbow: -1 },
+  pronatorTeres: { pron: 1 },
+  pronatorQuadratus: { pron: 1 },
+  supinator: { pron: -1 },
+  fcr: { flex: 1, dev: 1 },
+  fcu: { flex: 1, dev: -1 },
+  fds: { flex: 1 },
+  fdp: { flex: 1 },
+  ecrl: { flex: -1, dev: 1 },
+  ecrb: { flex: -1 },
+  ecu: { flex: -1, dev: -1 },
+  ed: { flex: -1 },
+  apl: { dev: 1 },
+};
+const signsWrong = (pose) => {
+  const arms = MM.momentArms(muscleRig, pose);
+  const wrong = [];
+  for (const [m, qs] of Object.entries(ANATOMY_SIGNS)) for (const [q, sign] of Object.entries(qs)) if (arms[m][q] * sign <= 0) wrong.push(`${m}.${q}`);
+  return wrong;
+};
+const neutralWrong = signsWrong({});
+expect(neutralWrong.length === 0, 'В нейтральной позе каждая мышца предплечья и кисти тянет туда, куда по анатомии', neutralWrong.join(', ') || `${Object.values(ANATOMY_SIGNS).reduce((n, qs) => n + Object.keys(qs).length, 0)} действие`);
+const cal = MM.calibrate(muscleRig, TYPICAL);
+const matched = ['elbowExt', 'supination', 'pronation', 'wristFlex', 'wristExt', 'radialDev'];
+const worstFit = Math.max(...matched.map((a) => Math.abs(cal.fit[a].got / cal.fit[a].want - 1)));
+expect(
+  worstFit < 0.02,
+  'Силы мышц подобраны под максимумы движений: разгибание локтя, ротация предплечья, сгибание, разгибание и подъём кисти совпадают',
+  `сгибание локтя ${Math.round((cal.fit.elbowFlex.got / cal.fit.elbowFlex.want) * 100)}%, отведение к мизинцу ${Math.round((cal.fit.ulnarDev.got / cal.fit.ulnarDev.want) * 100)}% — у них общие мышцы с другими движениями`,
+);
+let worstBalance = 0;
+let twinMargin = 0;
+for (const t of TECHNIQUES) {
+  const settings = { me: t.id, opp: t.id, grip: { ...DEFAULT_GRIP, rotation: naturalRotation(t.id, t.id) }, capsMe: TYPICAL, capsOpp: TYPICAL };
+  const res = solver.solve(settings);
+  const mm = solver.muscles(res, settings);
+  twinMargin = Math.max(twinMargin, Math.abs(mm.margin));
+  // At its limit every muscle coordinate is in balance: muscles + load (+ pad) = 0.
+  solver.me.rig.setSize(res.sizes.me);
+  const arms = MM.momentArms(solver.me.rig, res.poses.meRad);
+  for (const q of MM.MUSCLE_COORDS) {
+    const muscles = Object.entries(mm.me.activations).reduce((sum, [id, a]) => sum + a * mm.me.strengths[id] * arms[id][q], 0);
+    const load = res.unit.per.me[q] * mm.me.limit;
+    worstBalance = Math.max(worstBalance, Math.abs(muscles + load) / Math.max(1, Math.abs(load)));
+  }
+}
+expect(
+  worstBalance < 1e-3 && twinMargin < 0.005,
+  'Мышцы держат нагрузку в равновесии на каждом суставе, одинаковые спортсмены — ничья',
+  `невязка до ${(worstBalance * 100).toExponential(1)}%`,
+);
+for (const [name, pose] of [['локоть согнут на 30°', { elbow: (30 * Math.PI) / 180 }], ['предплечье супинировано на 40°', { pron: (-40 * Math.PI) / 180 }]]) {
+  const wrong = signsWrong(pose);
+  if (wrong.length) {
+    warnings++;
+    console.log(`  ! ${name}: пути мышц не огибают сустав, и знак плеча рычага неверен у ${wrong.join(', ')} — вердикт модели мышц пока не показываем`);
+  }
+}
+
 // ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
 console.log('\nПлечевая кость');
 let worstTwist = 0;
@@ -537,5 +606,5 @@ expect(
 );
 
 console.log(failures ? `\n${failures} нарушений` : '\nВсе сопротивления мешают движению, все векторы усилия ведут его.');
-console.log(warnings ? `${warnings} предупреждений: удерживающие мышцы недогружены.` : 'Удерживающие мышцы нагружены везде, где их нагружает сопротивление.');
+console.log(warnings ? `${warnings} предупреждений — строки с «!» выше.` : 'Предупреждений нет.');
 process.exit(failures ? 1 : 0);

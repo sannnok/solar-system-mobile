@@ -389,6 +389,48 @@ table(
   needRows,
 );
 
+// ── the muscle layer (a draft): moment arms by pose, calibrated strengths ───
+const MM = await import(src('data/muscleModel.js'));
+const armRig = new Rig({ probe: true });
+const DEGR = Math.PI / 180;
+const POSES = { neutral: {}, elbow_plus30: { elbow: 30 * DEGR }, elbow_minus30: { elbow: -30 * DEGR }, pron_plus40: { pron: 40 * DEGR }, pron_minus40: { pron: -40 * DEGR }, flex_plus40: { flex: 40 * DEGR }, flex_minus40: { flex: -40 * DEGR } };
+const armRows = [];
+for (const [poseName, pose] of Object.entries(POSES)) {
+  const arms = MM.momentArms(armRig, pose);
+  for (const id of Object.keys(arms)) for (const q of MM.MUSCLE_COORDS) armRows.push([poseName, id, q, r(arms[id][q] * 100, 3)]);
+}
+table(
+  'moment_arms',
+  [
+    ['pose', '', 'поза: neutral или изменённый угол (elbow ±30°, pron ±40°, flex ±40°)'],
+    ['muscle', '', 'мышца'],
+    ['coordinate', '', 'сустав: pron, flex, dev, elbow'],
+    ['arm_cm', 'см', 'плечо рычага из пути мышцы, −∂l/∂q: + тянет координату вверх; пути не огибают суставы, на сгибе локтя знак у сгибателей неверен'],
+  ],
+  armRows,
+);
+const cal = MM.calibrate(armRig, TYPICAL);
+table(
+  'muscle_strengths',
+  [
+    ['muscle', '', 'мышца'],
+    ['group', '', 'движение, по которому калибруется'],
+    ['prior_N', 'Н', 'исходная сила (порядок величин моделей верхней конечности)'],
+    ['calibrated_N', 'Н', 'сила после подгонки под типичные максимумы'],
+  ],
+  Object.entries(MM.STRENGTH).map(([id, sx]) => [id, sx.group, sx.f0, r(cal.strengths[id], 1)]),
+);
+table(
+  'muscle_fit',
+  [
+    ['action', '', 'движение'],
+    ['muscles_Nm', 'Н·м', 'максимум, который дают мышцы в нейтральной позе'],
+    ['entered_Nm', 'Н·м', 'типичный максимум движения'],
+    ['ratio', 'доля', 'muscles / entered'],
+  ],
+  Object.entries(cal.fit).map(([a, f]) => [a, r(f.got, 2), f.want, r(f.got / f.want, 4)]),
+);
+
 // ── arm lengths: mine changed, the opponent's the rig's own ──────────────────
 const sizeRows = [];
 for (const [a, b] of [['hook', 'hook'], ['hook', 'top'], ['top', 'top'], ['side', 'side']]) {

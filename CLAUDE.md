@@ -82,6 +82,13 @@ UI text is in Russian, and so is the conversation with the user.
 - `#humerus` in match.js: the internal wrench of each humerus 11.5 cm above the
   elbow (hand wrench + pad force, distal side): torsion (= the ir load,
   checked), bending, axial and shear force. A load, not a risk.
+- `data/muscleModel.js` (a draft, not in the UI): moment arms from the muscle
+  paths (−∂l/∂q), strengths calibrated by group to the action maxima at a neutral
+  pose (L1 by LP), min/max sharing with pad, trunk, grip and the shoulder still on
+  action maxima; `MatchSolver.muscles(result, settings)`. Blocked on geometry: the
+  visual paths do not wrap joints, so elbow flexors flip sign at +30° elbow and
+  the biceps stops supinating at −40° pronation (the lint warns). Next: wrap
+  surfaces at the elbow and radius, or literature moment-arm curves.
 - `MatchSolver.needs()` raises my maxima link by link until I hold the force
   the opponent breaks at (+3%); the links tab shows it in kg on those tests.
 
