@@ -38,6 +38,7 @@ import { Rig } from './render/rig.js';
 import { createStage, groundUnder } from './render/stage.js';
 import { graspEachOther } from './render/grasp.js';
 import { telegram } from './telegram.js';
+import { reloadFresh, watchForUpdate } from './version.js';
 import { createUI } from './ui.js';
 import { createWeakPanel } from './weak.js';
 
@@ -710,6 +711,30 @@ if (telegram.user?.first_name) {
   ui.el.hello.textContent = `Привет, ${telegram.user.first_name}! Разберём технику`;
 }
 if (!telegram.inside) ui.el.badge.textContent = 'прототип · браузер';
+
+// The page started: a stale-cache reload (index.html) is no longer pending.
+try {
+  sessionStorage.removeItem('armlab.stale');
+} catch {
+  // storage may be off; nothing to clear
+}
+
+// A new build on the server: the badge becomes the way to reload into it.
+const checkVersion = watchForUpdate((version) => {
+  const badge = ui.el.badge;
+  badge.textContent = '↻ Новая версия';
+  badge.title = 'Вышла новая версия ArmLab — нажми, чтобы перезагрузить';
+  badge.classList.add('badge--update');
+  badge.setAttribute('role', 'button');
+  badge.tabIndex = 0;
+  const go = () => {
+    telegram.haptic('medium');
+    reloadFresh(version);
+  };
+  badge.addEventListener('click', go);
+  badge.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && go());
+  telegram.haptic('light');
+});
 ui.el.fullscreen.hidden = !telegram.canFullscreen;
 telegram.mainButton('Добавить в мою программу', () =>
   telegram.popup(
@@ -855,7 +880,7 @@ function frame(now) {
 
 // `?debug` exposes the internals in the console.
 if (new URLSearchParams(location.search).has('debug')) {
-  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBout, solveMatch };
+  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBout, solveMatch, checkVersion };
 }
 
 layout();

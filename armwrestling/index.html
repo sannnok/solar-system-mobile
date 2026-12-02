@@ -15,6 +15,22 @@
     <title>ArmLab — биомеханика армрестлинга</title>
     <!-- Telegram Mini Apps SDK. Harmless in a normal browser; see src/telegram.js. -->
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script>
+      // A page from a stale cache may point at a build that is gone (the code lives
+      // under v/<version>/, see scripts/build-armlab.mjs): reload it past every
+      // cache, once — main.js clears the mark when it starts.
+      function armlabStale() {
+        try {
+          if (sessionStorage.getItem('armlab.stale')) return;
+          sessionStorage.setItem('armlab.stale', '1');
+        } catch (e) {
+          return;
+        }
+        var url = new URL(location.href);
+        url.searchParams.set('v', Date.now().toString(36));
+        location.replace(url.toString());
+      }
+    </script>
     <link rel="stylesheet" href="./styles/app.css" />
     <link
       rel="icon"
@@ -199,6 +215,6 @@
         </form>
       </section>
     </div>
-    <script type="module" src="./src/main.js"></script>
+    <script type="module" src="./src/main.js" onerror="armlabStale()"></script>
   </body>
 </html>

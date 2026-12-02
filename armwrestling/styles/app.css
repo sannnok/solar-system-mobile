@@ -137,6 +137,26 @@ button {
   border: 1px solid rgba(60, 242, 192, 0.35);
 }
 
+/* A new build is out: the badge turns into the reload button. */
+.badge--update {
+  cursor: pointer;
+  font-weight: 600;
+  color: #04140f;
+  background: var(--accent);
+  border-color: var(--accent);
+  animation: badge-pulse 1.6s ease-in-out 4;
+}
+
+@keyframes badge-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(60, 242, 192, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 7px rgba(60, 242, 192, 0);
+  }
+}
+
 .icon-btn {
   flex: none;
   width: 34px;

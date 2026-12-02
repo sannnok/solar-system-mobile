@@ -19,8 +19,19 @@ UI text is in Russian, and so is the conversation with the user.
   Autodeploy does not fire, because Render's GitHub app has no access to this repo.
   Deploy by hand with `POST https://api.render.com/v1/services/<id>/deploys`. The
   API key is a network secret that the proxy injects, so it never goes in a file
-  or the chat. After a deploy, Cloudflare serves stale modules for a minute or
-  two. Wait until a live file contains the new code, then test with Playwright.
+  or the chat. After a deploy, wait until `armwrestling/version.json?t=<now>`
+  shows the new commit, then test with Playwright.
+- Versions (`scripts/build-armlab.mjs`, `src/version.js`): the build puts
+  `src/` and `styles/` under `v/<commit>/` (RENDER_GIT_COMMIT, else git, else the
+  time), points index.html there, and writes `<meta name="armlab-version">` and
+  `version.json`. Cloudflare caches everything for a while (even HTML, despite
+  `no-cache`), so a page never mixes builds this way. The app polls
+  `version.json?t=` (15 s after start, then every 60 s and on becoming visible);
+  on a new build the header badge turns into "↻ Новая версия", which reloads
+  with `?v=<version>`. A page whose module fails to load (a stale page pointing
+  at a removed build) reloads fresh once (`armlabStale` in index.html; main.js
+  clears the session mark). In development there is no meta and no polling;
+  `?debug` exposes `armlab.checkVersion()`.
 
 ## How it is built
 
@@ -220,5 +231,4 @@ UI text is in Russian, and so is the conversation with the user.
    - reminders.
    The bot token goes into the Render environment, never into chat.
 3. Calibration from 3–5 videos of real matches, filmed from above and the side.
-4. Small items: versioned asset paths against stale cache, Render autodeploy
-   access, and merging to the default branch.
+4. Small items: Render autodeploy access, and merging to the default branch.
