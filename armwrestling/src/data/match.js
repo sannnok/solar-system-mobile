@@ -42,7 +42,7 @@
 
 import * as THREE from 'three';
 import { BASE_SIZE, Rig } from '../render/rig.js';
-import { tableLayout, touchPadFromElbow } from '../render/stage.js';
+import { ELBOW_RIGHT, tableLayout, touchPadFromElbow } from '../render/stage.js';
 import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
@@ -50,17 +50,17 @@ import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
 export const PAD_DISTANCE = 3.2; // dm, elbow to elbow along the table
 /**
  * How far the opponent's elbow sits to my left, dm. On a WAF right-arm table
- * each elbow pad crosses the centre line by 1.3 cm to its athlete's right, so
- * the pads — and the elbows on them — sit 2 × 7.6 cm apart across the table:
- * diagonally, not in line (render/stage.js).
+ * the elbow pads sit diagonally, each off the centre line to its athlete's
+ * right; each elbow is on its pad's inner part, ELBOW_RIGHT of the centre line
+ * (render/stage.js), so the elbows are 2 × ELBOW_RIGHT apart across the table.
  */
-export const PAD_LATERAL = 1.52;
+export const PAD_LATERAL = 2 * ELBOW_RIGHT;
 
 /**
- * The touch pad each athlete is pinned on, from his own elbow: dm to his
- * right and forward, and its top's height (world y). WAF rules, 5.3.2: a pin
- * is any part of the loser's hand from the natural wrist line to the
- * fingertips touching or going below the pad.
+ * The touch pad the loser is pinned on — the winner's, to the winner's left —
+ * from the winner's elbow: dm to his left and forward, and its top's height
+ * (world y). WAF rules, 5.3.2: a pin is any part of the loser's hand from the
+ * natural wrist line to the fingertips touching or going below the pad.
  */
 const TOUCH = touchPadFromElbow(tableLayout(PAD_DISTANCE, PAD_LATERAL).elbowForward.me);
 /** Where the grip is aimed in a pin: this far over the pad's top, dm, and then lower if it takes that. */
@@ -814,19 +814,19 @@ export class MatchSolver {
     return low;
   }
 
-  /** Where the touch pad of `loser` is, world: the middle of its top. */
-  #touchPad(loser, pose) {
-    const side = this[loser];
+  /** Where the loser is pinned, world: the middle of the top of the winner's touch pad, on the winner's left. */
+  #touchPad(winner, pose) {
+    const side = this[winner];
     side.rig.update(pose);
     const elbow = side.rig.forearm.getWorldPosition(new THREE.Vector3());
     const right = new THREE.Vector3(1, 0, 0).transformDirection(side.rig.root.matrixWorld).setY(0).normalize();
     const forward = new THREE.Vector3(0, 0, 1).transformDirection(side.rig.root.matrixWorld).setY(0).normalize();
-    return elbow.addScaledVector(right, TOUCH.right).addScaledVector(forward, TOUCH.forward).setY(TOUCH.top);
+    return elbow.addScaledVector(right, -TOUCH.left).addScaledVector(forward, TOUCH.forward).setY(TOUCH.top);
   }
 
   /**
-   * The pin after a break: the winner drives the locked hands down onto the
-   * loser's touch pad (his right: the winner's side of the table), both arms
+   * The pin after a break: the winner draws the locked hands across and down
+   * onto his touch pad (on his left, his half: the winning side), both arms
    * following, the loser's softly and the winner's as he drives. Keyframes
    * until the loser's hand is at the pad's top, or `count` (and a few more,
    * aimed lower) if it never gets there.
@@ -835,7 +835,7 @@ export class MatchSolver {
     const winner = loser === 'me' ? 'opp' : 'me';
     const start = { me: { ...from.me }, opp: { ...from.opp } };
     const poses = { me: { ...from.me }, opp: { ...from.opp } };
-    const pad = this.#touchPad(loser, poses[loser]);
+    const pad = this.#touchPad(winner, poses[winner]);
     this.opp.rig.update(poses.opp);
     const grip = this.#point(this.me, poses.me, result.at.me);
     const free = [...ARM.map((k) => [poses.me, k]), ...ARM.map((k) => [poses.opp, k])];
@@ -883,9 +883,11 @@ export class MatchSolver {
       const { link, frames } = this.breakdown(result, count, loser);
       frames[0] = { me: { ...result.poses.meRad }, opp: { ...result.poses.oppRad } };
       const slip = link.joint === 'grip';
+      const winner = loser === 'me' ? 'opp' : 'me';
+      const padTop = this.#touchPad(winner, frames[0][winner]).y;
       const height = (f) => {
         this[loser].rig.update(f[loser]);
-        return (this.#handLow(this[loser]) - this.#touchPad(loser, frames[0][loser]).y) * 10;
+        return (this.#handLow(this[loser]) - padTop) * 10;
       };
       // A break that already brings his hand to the pad is the pin itself.
       const heights = [];

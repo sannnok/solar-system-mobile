@@ -7,18 +7,24 @@
  *   elbow pads  7 × 7 × 2 in (17.8 × 17.8 × 5.1 cm), 2 in from each
  *               athlete's edge. On a right-arm table each crosses the centre
  *               line by ½ in to its athlete's right, so the two sit
- *               diagonally, 2 × 7.6 cm apart across the table, with an elbow
- *               on each. The rig's elbow centre sits 2.8 cm over its pad, so
- *               the pad's top is at y = 0.14 and the tabletop below it.
+ *               diagonally, 2 × 7.6 cm apart across the table. The rules fix
+ *               the pads, not where on them the elbow is: the model puts each
+ *               elbow on its pad's inner part, ELBOW_RIGHT of the centre line,
+ *               where the forearms stand nearly upright in the lock (centred on
+ *               the pads, 15 cm apart, the wrists bend back about 1° a cm and a
+ *               hook loses its cup). The rig's elbow centre sits 2.8 cm over its
+ *               pad, so the pad's top is at y = 0.14 and the tabletop below it.
  *   touch pads  10 × 4 in (25.4 cm long, 10.2 cm high), one on each
- *               athlete's right by the hand peg — where he is pinned, the
- *               winning side for the other. Slanted in towards the middle: 5 in
- *               out from the elbow pad's corner, ½ in from the side edge, 2¾ in
- *               from the peg (the drawing is not to hand here, so the slant,
- *               about 21°, and the 4 in width follow from those distances).
- *               A pin is any part of the loser's hand from the natural wrist
- *               line to the fingertips touching or going below the pad's top
- *               (WAF rules, 5.3.2).
+ *               athlete's left, between his elbow pad and his hand peg, on his
+ *               half: he pins his opponent there, drawing the beaten hand
+ *               across to his own side. For a right-arm table the rules
+ *               measure them from the elbow pad's left side: 5 in out from its
+ *               inside corner, and the outer corner 2¾ in from the peg (the
+ *               drawing is not to hand here, so the slant and the 4 in width
+ *               follow from those distances). A pin is any part of the loser's
+ *               hand from the natural wrist line to the fingertips touching or
+ *               going below the pad's top (WAF rules, 5.3.2), on the winner's
+ *               side (5.2.8).
  *   hand pegs   1 in across, 6 in high, upright, midway along each short edge
  *               and 1 in in from it: the left hand holds the one on its left,
  *               so in a right-arm match the two pegs face each other across
@@ -34,51 +40,51 @@ const PAD = { size: 17.8 * CM, height: 5.1 * CM, top: 0.14, edge: 5.1 * CM, over
 const TOP = { width: 91.4 * CM, depth: 66.0 * CM, thick: 4 * CM, height: 101.6 * CM };
 const PEG = { radius: 1.27 * CM, height: 15.2 * CM, inset: 2.54 * CM + 1.27 * CM };
 const TOUCH = { length: 25.4 * CM, height: 10.2 * CM, width: 10.2 * CM, out: 12.7 * CM, edge: 1.3 * CM, toPeg: 7.0 * CM };
+/** Where each elbow sits: this far to its athlete's right of the centre line, dm (on the pad's inner part). */
+export const ELBOW_RIGHT = 0.2;
 
 /** The table's measurements (dm), for the data export. */
 export const TABLE = { pad: PAD, top: TOP, peg: PEG, touch: TOUCH };
 
 /**
- * Each athlete's touch pad in his own table frame, dm: `right` towards his
- * right from the table's centre line, `forward` from his edge towards the
- * middle. It lies by the hand peg on his right, slanted in towards the
- * middle: its outer corner ½ in from the side edge and 2¾ in short of the
- * peg, its inner corner 5 in from his elbow pad's front outer corner, 10 in
- * between them; its 4 in of width lies on his side of that line, clear of the
- * peg. Corners in order: outer, inner, then across to his side.
+ * Each athlete's touch pad in his own table frame, dm: `left` towards his left
+ * from the table's centre line, `forward` from his edge towards the middle.
+ * Its inner corner is 5 in out from his elbow pad's inside (front left)
+ * corner, on the way to his peg; its outer corner 2¾ in short of the peg, 10 in
+ * on; its 4 in of width lies towards his edge. Corners in order: inner, outer,
+ * then across.
  */
 function touchCorners() {
-  const padOuter = [PAD.size - PAD.overlap, PAD.edge + PAD.size]; // his elbow pad's front outer corner
+  const inside = [PAD.overlap, PAD.edge + PAD.size]; // his elbow pad's front left corner
   const peg = [TOP.width / 2 - PEG.inset, TOP.depth / 2];
-  const a = [TOP.width / 2 - TOUCH.edge, peg[1] - TOUCH.toPeg];
-  // The inner corner: TOUCH.length from a and TOUCH.out from the elbow pad's corner, towards the middle.
-  const dx = padOuter[0] - a[0];
-  const dy = padOuter[1] - a[1];
-  const d = Math.hypot(dx, dy);
-  const along = (TOUCH.length ** 2 - TOUCH.out ** 2 + d * d) / (2 * d);
+  const toward = [peg[0] - inside[0], peg[1] - inside[1]];
+  const d = Math.hypot(...toward);
+  const a = [inside[0] + (TOUCH.out * toward[0]) / d, inside[1] + (TOUCH.out * toward[1]) / d];
+  // The outer corner: TOUCH.length from a and TOUCH.toPeg from the peg, on his side of the line.
+  const dx = peg[0] - a[0];
+  const dy = peg[1] - a[1];
+  const D = Math.hypot(dx, dy);
+  const along = (TOUCH.length ** 2 - TOUCH.toPeg ** 2 + D * D) / (2 * D);
   const h = Math.sqrt(Math.max(0, TOUCH.length ** 2 - along * along));
-  const m = [a[0] + (along * dx) / d, a[1] + (along * dy) / d];
-  const options = [[m[0] - (h * dy) / d, m[1] + (h * dx) / d], [m[0] + (h * dy) / d, m[1] - (h * dx) / d]];
-  const b = options[0][1] > options[1][1] ? options[0] : options[1];
-  // Across the pad, towards his side of the table.
+  const m = [a[0] + (along * dx) / D, a[1] + (along * dy) / D];
+  const options = [[m[0] - (h * dy) / D, m[1] + (h * dx) / D], [m[0] + (h * dy) / D, m[1] - (h * dx) / D]];
+  const b = options[0][1] < options[1][1] ? options[0] : options[1];
   const u = [(b[0] - a[0]) / TOUCH.length, (b[1] - a[1]) / TOUCH.length];
-  const n = u[1] > 0 ? [-u[1], u[0]] : [u[1], -u[0]];
+  const n = u[0] > 0 ? [u[1], -u[0]] : [-u[1], u[0]]; // across, towards his edge
   const w = TOUCH.width;
   return [a, b, [b[0] + w * n[0], b[1] + w * n[1]], [a[0] + w * n[0], a[1] + w * n[1]]];
 }
 
 /**
- * Where an athlete is pinned, from his own elbow (dm, to his right and
- * forward): the inner end of his touch pad, which both arms reach with the
- * elbows on their pads; and how high the pad's top is (world y). The elbow
- * sits over the middle of its pad across the table (MatchSolver places it
- * there), `elbowForward` from his edge.
+ * Where the loser's hand is driven in a pin, from the WINNER's elbow (dm, to
+ * the winner's left and forward): the middle of the winner's touch pad; and
+ * how high the pad's top is (world y). `elbowForward` is the winner's elbow
+ * from his edge.
  */
 export function touchPadFromElbow(elbowForward) {
-  const [, b, c] = touchCorners();
-  const at = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
-  const elbowRight = PAD.size / 2 - PAD.overlap;
-  return { right: at[0] - elbowRight, forward: at[1] - elbowForward, top: PAD.top - PAD.height + TOUCH.height };
+  const c = touchCorners();
+  const at = [(c[0][0] + c[2][0]) / 2, (c[0][1] + c[2][1]) / 2];
+  return { left: at[0] + ELBOW_RIGHT, forward: at[1] - elbowForward, top: PAD.top - PAD.height + TOUCH.height };
 }
 
 /**
@@ -92,11 +98,11 @@ export function tableLayout(padDistance, lateral = 0) {
   const near = centre - TOP.depth / 2;
   const far = centre + TOP.depth / 2;
   const cx = lateral / 2;
-  // Pads 2 in from the edges; each elbow over its pad, which is off the centre line to its athlete's right.
+  // Pads 2 in from the edges, each off the centre line to its athlete's right.
   const padZ = PAD.edge + PAD.size / 2;
   // An athlete's frame to world: mine has my right at −x and my forward at +z; his the other way.
   const world = (side, [right, forward]) => (side === 'me' ? [cx - right, near + forward] : [cx + right, far - forward]);
-  const touch = Object.fromEntries(['me', 'opp'].map((side) => [side, touchCorners().map((p) => world(side, p))]));
+  const touch = Object.fromEntries(['me', 'opp'].map((side) => [side, touchCorners().map(([left, forward]) => world(side, [-left, forward]))]));
   return {
     top,
     floor: top - TOP.height,

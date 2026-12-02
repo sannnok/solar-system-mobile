@@ -168,16 +168,16 @@ expect(Math.abs(along - 2) < 1e-9, 'Кисть на 2 см выше: точка 
 const high = match('top', 'top', { height: 1.5 }).margin;
 const low = match('top', 'top', { height: -1.5 }).margin;
 expect(high > 0.1 && low < -0.1, 'Чья кисть выше, тот в выигрыше', `выше ты ${pct(high)}, выше соперник ${pct(low)}`);
-// On the fingers with strong arms, the top roll opens the hooker's hand. (With the
-// elbows in line it was the lower hand's grip that opened from 2.5 cm; on the WAF
-// diagonal pads the lower hand's grip reaches ~90% but its radial lift gives first.)
+// On the fingers with strong arms the grip opens: the top roll opens the hooker's
+// hand, and a hand 3 cm lower loses its grip (it opens from about 3 cm).
 const shallow = match('hook', 'top', { depth: 0 }, STRONG);
 const deep = match('hook', 'top', { depth: 0.9 }, STRONG);
 const lowered = match('top', 'top', { depth: 0, height: 3 }, STRONG);
+const lowerish = match('top', 'top', { depth: 0, height: 2 }, STRONG);
 expect(
-  shallow.me[0].joint === 'grip' && lowered.opp[0].joint !== 'grip' && share(lowered.opp, 'grip') > 0.8,
-  'Хват на пальцах, сильные руки: верх раскрывает хват крюковику; у нижней кисти хват близок к пределу, но первой сдаётся кисть',
-  `у крюковика первым сдаётся «${shallow.me[0].action.name.toLowerCase()}»; нижняя кисть на 3 см: хват ${pct(share(lowered.opp, 'grip'))}, первым — «${lowered.opp[0].action.name.toLowerCase()}»`,
+  shallow.me[0].joint === 'grip' && lowered.opp[0].joint === 'grip' && lowerish.opp[0].joint !== 'grip',
+  'Хват на пальцах, сильные руки: верх раскрывает хват крюковику, а у кисти на 3 см ниже раскрывается хват',
+  `у крюковика первым сдаётся «${shallow.me[0].action.name.toLowerCase()}»; нижняя кисть: на 2 см — «${lowerish.opp[0].action.name.toLowerCase()}», на 3 см — «${lowered.opp[0].action.name.toLowerCase()}»`,
 );
 expect(
   share(deep.me, 'grip') < share(shallow.me, 'grip') && deep.me[0].joint !== 'grip',
@@ -647,11 +647,14 @@ let boutMirror = 0;
 for (const [a, b] of [['hook', 'top'], ['side', 'press'], ['hook', 'side']]) {
   // The two breaks are solved apart (Levenberg–Marquardt per keyframe), so they
   // mirror each other only to the solver's tolerance: keyframes within ~1°.
+  // Compared on the break: the drawn pin is fast, so one step's difference in when it
+  // starts is several per cent of its path; the break times must agree to two steps.
   const ab = boutOf(a, b).bout;
   const ba = boutOf(b, a).bout;
   const n = Math.min(ab.trace.length, ba.trace.length);
-  for (let i = 0; i < n; i++) boutMirror = Math.max(boutMirror, Math.abs(ab.trace[i].x + ba.trace[i].x));
+  for (let i = 0; i < n; i++) if (!ab.trace[i].pin && !ba.trace[i].pin) boutMirror = Math.max(boutMirror, Math.abs(ab.trace[i].x + ba.trace[i].x));
   if ((ab.winner ?? 'none') !== ({ me: 'opp', opp: 'me' }[ba.winner] ?? 'none')) boutMirror = Infinity;
+  if (ab.breakTime !== null && Math.abs(ab.breakTime - ba.breakTime) > 2.5 * BT.BOUT.dt) boutMirror = Infinity;
 }
 expect(
   twinMove < 1e-9 && boutMirror < 0.01,
@@ -719,42 +722,44 @@ const { PAD_DISTANCE: PD, PAD_LATERAL: PL } = await import('../armwrestling/src/
 const lay = ST.tableLayout(PD, PL);
 const WAF = ST.TABLE;
 const cmOf = (v) => v * 10;
-// Each elbow pad crosses the centre line by ½ in to its athlete's right (mine: −x).
+// Each elbow pad crosses the centre line by ½ in to its athlete's right (mine: −x);
+// each elbow sits on its pad's inner part, ELBOW_RIGHT of the centre line.
 const padOff = [lay.pads[0][0] - lay.cx, lay.pads[1][0] - lay.cx].map(cmOf);
 const backs = [cmOf(lay.pads[0][1] - WAF.pad.size / 2 - lay.near), cmOf(lay.far - lay.pads[1][1] - WAF.pad.size / 2)];
 const over = match('hook', 'top');
 // The lock closes its last rounding gap by moving the opponent a fraction of a millimetre.
-const elbowsOver = Math.abs(over.offset.x - lay.pads[1][0]) < 0.01 && Math.abs(lay.pads[0][0]) < 1e-9;
+const onPad = (x, pad) => Math.abs(x - pad[0]) < WAF.pad.size / 2;
+const elbowsOn = onPad(0, lay.pads[0]) && onPad(over.offset.x, lay.pads[1]) && Math.abs(over.offset.x - PL) < 0.01;
 expect(
-  Math.abs(padOff[0] + 7.6) < 0.05 && Math.abs(padOff[1] - 7.6) < 0.05 && backs.every((b) => Math.abs(b - 5.1) < 0.05) && elbowsOver,
-  'Подушки под локоть по диагонали: каждая заходит за центральную линию на 1,3 см вправо от своего спортсмена, в 5,1 см от его края; локти над ними',
-  `от центральной линии ${padOff.map((v) => v.toFixed(1)).join(' и ')} см, между локтями поперёк стола ${cmOf(PL).toFixed(1)} см`,
+  Math.abs(padOff[0] + 7.6) < 0.05 && Math.abs(padOff[1] - 7.6) < 0.05 && backs.every((b) => Math.abs(b - 5.1) < 0.05) && elbowsOn,
+  'Подушки под локоть по диагонали: каждая заходит за центральную линию на 1,3 см вправо от своего спортсмена, в 5,1 см от его края; локти на их внутренней части',
+  `центры подушек ${padOff.map((v) => v.toFixed(1)).join(' и ')} см от центральной линии; локти ${cmOf(PL / 2).toFixed(1)} см вправо от неё`,
 );
-// The touch pads: 10 × 4 in, on each athlete's right by the peg.
+// The touch pads: 10 × 4 in, each on its athlete's left between his elbow pad and his peg, on his half.
 let touchOk = true;
 const touchNotes = [];
 for (const side of ['me', 'opp']) {
   const [a, b, c, d] = lay.touch[side];
   const len = cmOf(Math.hypot(b[0] - a[0], b[1] - a[1]));
   const wid = cmOf(Math.hypot(d[0] - a[0], d[1] - a[1]));
-  const rightSign = side === 'me' ? -1 : 1;
-  const edge = cmOf(WAF.top.width / 2 - rightSign * (a[0] - lay.cx));
-  const pegX = lay.cx + rightSign * (WAF.top.width / 2 - WAF.peg.inset);
-  const toPeg = cmOf(Math.hypot(a[0] - pegX, a[1] - lay.centre));
-  const pad = lay.pads[side === 'me' ? 0 : 1];
+  const leftSign = side === 'me' ? 1 : -1; // my left is +x
   const forwardSign = side === 'me' ? 1 : -1;
-  const corner = [pad[0] + (rightSign * WAF.pad.size) / 2, pad[1] + (forwardSign * WAF.pad.size) / 2];
-  const toPad = cmOf(Math.hypot(b[0] - corner[0], b[1] - corner[1]));
-  const onRight = [a, b, c, d].every((p) => rightSign * (p[0] - lay.cx) > 0);
-  touchOk &&= Math.abs(len - 25.4) < 0.05 && Math.abs(wid - 10.2) < 0.05 && Math.abs(edge - 1.3) < 0.05 && Math.abs(toPad - 12.7) < 0.05 && Math.abs(toPeg - 7.0) < 1 && onRight;
-  touchNotes.push(`${len.toFixed(1)}×${wid.toFixed(1)} см, от кромки ${edge.toFixed(1)}, от подушки ${toPad.toFixed(1)}, от рукояти ${toPeg.toFixed(1)}`);
+  const pad = lay.pads[side === 'me' ? 0 : 1];
+  const inside = [pad[0] + (leftSign * WAF.pad.size) / 2, pad[1] + (forwardSign * WAF.pad.size) / 2];
+  const toPad = cmOf(Math.hypot(a[0] - inside[0], a[1] - inside[1]));
+  const pegX = lay.cx + leftSign * (WAF.top.width / 2 - WAF.peg.inset);
+  const toPeg = cmOf(Math.hypot(b[0] - pegX, b[1] - lay.centre));
+  const onLeft = [a, b, c, d].every((p) => leftSign * (p[0] - lay.cx) > 0);
+  const ownHalf = [a, b, c, d].every((p) => forwardSign * (lay.centre - p[1]) > 0);
+  touchOk &&= Math.abs(len - 25.4) < 0.05 && Math.abs(wid - 10.2) < 0.05 && Math.abs(toPad - 12.7) < 0.05 && Math.abs(toPeg - 7.0) < 0.05 && onLeft && ownHalf;
+  touchNotes.push(`${len.toFixed(1)}×${wid.toFixed(1)} см, от угла подушки ${toPad.toFixed(1)}, от рукояти ${toPeg.toFixed(1)}`);
 }
 expect(
   touchOk && Math.abs(cmOf(lay.touchTop - lay.top) - 10.2) < 0.05,
-  'Валики 25,4 × 10,2 см у рукоятей, у каждого спортсмена справа: 12,7 см от угла подушки, 1,3 см от кромки, ~7 см от рукояти',
+  'Валики 25,4 × 10,2 см: у каждого спортсмена слева, между его подушкой и рукоятью, на его половине — 12,7 см от угла подушки, 7 см от рукояти',
   touchNotes[0],
 );
-// A pin: the loser's hand, wrist line to fingertips, at or below his pad's top, on the winner's side.
+// A pin: the loser's hand, wrist line to fingertips, at or below the winner's pad's top.
 let pinsOk = true;
 let pinCount = 0;
 const pinNotes = [];
@@ -777,8 +782,16 @@ for (const a of TECHNIQUES) {
 }
 expect(
   pinsOk,
-  'Пин по правилу 5.3.2: срыв доводится до валика проигравшего (у него справа, на стороне победителя), пока кисть — от линии запястья до кончиков пальцев — не коснётся его верха или не уйдёт ниже',
+  'Пин по правилам 5.3.2 и 5.2.8: срыв доводится до валика победителя (у него слева, на его половине), пока кисть проигравшего — от линии запястья до кончиков пальцев — не коснётся его верха или не уйдёт ниже',
   pinsOk ? `${pinCount} путей, во всех парах техник` : pinNotes.join('; '),
+);
+
+// Where on its pad the elbow sits is not in the rules: centred on the pads the
+// forearms lean in and the wrists bend back, and a hook loses its cup.
+expect(
+  over.poses.me.flex > 5 && match('hook', 'hook').poses.me.flex > 20,
+  'Крюк в замке остаётся крюком: кисть в капинге и против верха, и против крюка',
+  `капинг ${Math.round(over.poses.me.flex)}° против верха, ${Math.round(match('hook', 'hook').poses.me.flex)}° против крюка (цель техники 28°)`,
 );
 
 // ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
