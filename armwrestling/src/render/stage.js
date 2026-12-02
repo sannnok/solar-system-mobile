@@ -4,46 +4,117 @@
  *
  *   tabletop    91.4 × 66.0 cm; 101.6 cm from the floor to its top. The
  *               athletes stand at the long edges, facing along z.
- *   elbow pads  7 × 7 × 2 in (17.8 × 17.8 × 5.1 cm), one under each elbow.
- *               The rig's elbow centre sits 2.8 cm over its pad, so the pad's
- *               top is at y = 0.14 and the tabletop below it.
+ *   elbow pads  7 × 7 × 2 in (17.8 × 17.8 × 5.1 cm), 2 in from each
+ *               athlete's edge. On a right-arm table each crosses the centre
+ *               line by ½ in to its athlete's right, so the two sit
+ *               diagonally, 2 × 7.6 cm apart across the table, with an elbow
+ *               on each. The rig's elbow centre sits 2.8 cm over its pad, so
+ *               the pad's top is at y = 0.14 and the tabletop below it.
+ *   touch pads  10 × 4 in (25.4 cm long, 10.2 cm high), one on each
+ *               athlete's right by the hand peg — where he is pinned, the
+ *               winning side for the other. Slanted in towards the middle: 5 in
+ *               out from the elbow pad's corner, ½ in from the side edge, 2¾ in
+ *               from the peg (the drawing is not to hand here, so the slant,
+ *               about 21°, and the 4 in width follow from those distances).
+ *               A pin is any part of the loser's hand from the natural wrist
+ *               line to the fingertips touching or going below the pad's top
+ *               (WAF rules, 5.3.2).
  *   hand pegs   1 in across, 6 in high, upright, midway along each short edge
  *               and 1 in in from it: the left hand holds the one on its left,
  *               so in a right-arm match the two pegs face each other across
  *               the table.
- * The touch pads are left out: the model does not pin anyone. The thickness of
- * the top and the frame are not in the rules; they are what such tables have.
+ * The thickness of the top and the frame are not in the rules; they are what
+ * such tables have.
  */
 
 import * as THREE from 'three';
 
 const CM = 0.1; // dm
-const PAD = { size: 17.8 * CM, height: 5.1 * CM, top: 0.14, reach: 0.4 }; // reach: elbow to the pad's inner edge
+const PAD = { size: 17.8 * CM, height: 5.1 * CM, top: 0.14, edge: 5.1 * CM, overlap: 1.3 * CM };
 const TOP = { width: 91.4 * CM, depth: 66.0 * CM, thick: 4 * CM, height: 101.6 * CM };
 const PEG = { radius: 1.27 * CM, height: 15.2 * CM, inset: 2.54 * CM + 1.27 * CM };
+const TOUCH = { length: 25.4 * CM, height: 10.2 * CM, width: 10.2 * CM, out: 12.7 * CM, edge: 1.3 * CM, toPeg: 7.0 * CM };
 
 /** The table's measurements (dm), for the data export. */
-export const TABLE = { pad: PAD, top: TOP, peg: PEG };
+export const TABLE = { pad: PAD, top: TOP, peg: PEG, touch: TOUCH };
 
-/** Where the table is, in world dm, for a pair of elbows `padDistance` apart (mine at the origin). */
-export function tableLayout(padDistance) {
+/**
+ * Each athlete's touch pad in his own table frame, dm: `right` towards his
+ * right from the table's centre line, `forward` from his edge towards the
+ * middle. It lies by the hand peg on his right, slanted in towards the
+ * middle: its outer corner ½ in from the side edge and 2¾ in short of the
+ * peg, its inner corner 5 in from his elbow pad's front outer corner, 10 in
+ * between them; its 4 in of width lies on his side of that line, clear of the
+ * peg. Corners in order: outer, inner, then across to his side.
+ */
+function touchCorners() {
+  const padOuter = [PAD.size - PAD.overlap, PAD.edge + PAD.size]; // his elbow pad's front outer corner
+  const peg = [TOP.width / 2 - PEG.inset, TOP.depth / 2];
+  const a = [TOP.width / 2 - TOUCH.edge, peg[1] - TOUCH.toPeg];
+  // The inner corner: TOUCH.length from a and TOUCH.out from the elbow pad's corner, towards the middle.
+  const dx = padOuter[0] - a[0];
+  const dy = padOuter[1] - a[1];
+  const d = Math.hypot(dx, dy);
+  const along = (TOUCH.length ** 2 - TOUCH.out ** 2 + d * d) / (2 * d);
+  const h = Math.sqrt(Math.max(0, TOUCH.length ** 2 - along * along));
+  const m = [a[0] + (along * dx) / d, a[1] + (along * dy) / d];
+  const options = [[m[0] - (h * dy) / d, m[1] + (h * dx) / d], [m[0] + (h * dy) / d, m[1] - (h * dx) / d]];
+  const b = options[0][1] > options[1][1] ? options[0] : options[1];
+  // Across the pad, towards his side of the table.
+  const u = [(b[0] - a[0]) / TOUCH.length, (b[1] - a[1]) / TOUCH.length];
+  const n = u[1] > 0 ? [-u[1], u[0]] : [u[1], -u[0]];
+  const w = TOUCH.width;
+  return [a, b, [b[0] + w * n[0], b[1] + w * n[1]], [a[0] + w * n[0], a[1] + w * n[1]]];
+}
+
+/**
+ * Where an athlete is pinned, from his own elbow (dm, to his right and
+ * forward): the inner end of his touch pad, which both arms reach with the
+ * elbows on their pads; and how high the pad's top is (world y). The elbow
+ * sits over the middle of its pad across the table (MatchSolver places it
+ * there), `elbowForward` from his edge.
+ */
+export function touchPadFromElbow(elbowForward) {
+  const [, b, c] = touchCorners();
+  const at = [(b[0] + c[0]) / 2, (b[1] + c[1]) / 2];
+  const elbowRight = PAD.size / 2 - PAD.overlap;
+  return { right: at[0] - elbowRight, forward: at[1] - elbowForward, top: PAD.top - PAD.height + TOUCH.height };
+}
+
+/**
+ * Where the table is, in world dm: my elbow at the origin, the opponent's
+ * `padDistance` along z and `lateral` to my left (+x: the rig is mirrored, so
+ * my right is −x). The centre line runs between the elbows.
+ */
+export function tableLayout(padDistance, lateral = 0) {
   const top = PAD.top - PAD.height; // the tabletop's surface
   const centre = padDistance / 2;
+  const near = centre - TOP.depth / 2;
+  const far = centre + TOP.depth / 2;
+  const cx = lateral / 2;
+  // Pads 2 in from the edges; each elbow over its pad, which is off the centre line to its athlete's right.
+  const padZ = PAD.edge + PAD.size / 2;
+  // An athlete's frame to world: mine has my right at −x and my forward at +z; his the other way.
+  const world = (side, [right, forward]) => (side === 'me' ? [cx - right, near + forward] : [cx + right, far - forward]);
+  const touch = Object.fromEntries(['me', 'opp'].map((side) => [side, touchCorners().map((p) => world(side, p))]));
   return {
     top,
     floor: top - TOP.height,
     centre,
+    cx,
     halfWidth: TOP.width / 2,
-    near: centre - TOP.depth / 2,
-    far: centre + TOP.depth / 2,
-    // Each pad sits a little behind its elbow, so the elbow is near the pad's front.
-    pads: [-(PAD.size / 2 - PAD.reach), padDistance + (PAD.size / 2 - PAD.reach)],
+    near,
+    far,
+    pads: [world('me', [PAD.size / 2 - PAD.overlap, padZ]), world('opp', [PAD.size / 2 - PAD.overlap, padZ])],
+    elbowForward: { me: -near, opp: far - padDistance },
+    touch,
+    touchTop: top + TOUCH.height,
   };
 }
 
 /** The surface under a point: the tabletop if it is over the table, else the floor. */
 export function groundUnder(layout, x, z) {
-  const over = Math.abs(x) <= layout.halfWidth && z >= layout.near && z <= layout.far;
+  const over = Math.abs(x - layout.cx) <= layout.halfWidth && z >= layout.near && z <= layout.far;
   return over ? layout.top : layout.floor;
 }
 
@@ -122,14 +193,39 @@ function padGeometry() {
   return geometry;
 }
 
+/** A touch pad: a soft bar on the tabletop, its footprint the four corners given (world x, z). */
+function touchPad(corners, material) {
+  const [p1, p2, , p4] = corners;
+  const along = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+  const across = Math.hypot(p4[0] - p1[0], p4[1] - p1[1]);
+  const r = Math.min(across, TOUCH.height) / 2 - 0.02;
+  const shape = new THREE.Shape();
+  // The bar's cross-section: a box with a rounded top, across × height.
+  shape.moveTo(-across / 2, 0);
+  shape.lineTo(across / 2, 0);
+  shape.lineTo(across / 2, TOUCH.height - r);
+  shape.quadraticCurveTo(across / 2, TOUCH.height, across / 2 - r, TOUCH.height);
+  shape.lineTo(-across / 2 + r, TOUCH.height);
+  shape.quadraticCurveTo(-across / 2, TOUCH.height, -across / 2, TOUCH.height - r);
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: along, bevelEnabled: false, curveSegments: 6 });
+  geometry.translate(0, 0, -along / 2);
+  const mesh = new THREE.Mesh(geometry, material);
+  const cx = (corners[0][0] + corners[2][0]) / 2;
+  const cz = (corners[0][1] + corners[2][1]) / 2;
+  mesh.position.set(cx, 0, cz);
+  mesh.rotation.y = Math.atan2(p2[0] - p1[0], p2[1] - p1[1]);
+  return mesh;
+}
+
 /** Lights go in the scene, and so does the table: it is the same for both athletes. */
-export function createStage(scene, { padDistance }) {
+export function createStage(scene, { padDistance, lateral = 0 }) {
   scene.add(new THREE.HemisphereLight(0x9fc8ff, 0x0b0f16, 1.2));
   const key = new THREE.DirectionalLight(0xffffff, 1.6);
   key.position.set(3, 8, 5);
   scene.add(key);
 
-  const L = tableLayout(padDistance);
+  const L = tableLayout(padDistance, lateral);
   const table = new THREE.Group();
   scene.add(table);
 
@@ -138,7 +234,7 @@ export function createStage(scene, { padDistance }) {
     new THREE.BoxGeometry(TOP.width, TOP.thick, TOP.depth),
     new THREE.MeshStandardMaterial({ map: gridTexture(6, 4.5), roughness: 0.85, metalness: 0.1 }),
   );
-  top.position.set(0, L.top - TOP.thick / 2, L.centre);
+  top.position.set(L.cx, L.top - TOP.thick / 2, L.centre);
   table.add(top);
   const edges = new THREE.LineSegments(
     new THREE.EdgesGeometry(top.geometry),
@@ -159,21 +255,29 @@ export function createStage(scene, { padDistance }) {
   const yApron = L.top - TOP.thick - apron / 2;
   const legX = TOP.width / 2 - inset;
   const legZ = TOP.depth / 2 - inset;
-  beam(2 * legX, apron, 0.12, 0, yApron, L.centre - legZ);
-  beam(2 * legX, apron, 0.12, 0, yApron, L.centre + legZ);
-  beam(0.12, apron, 2 * legZ, -legX, yApron, L.centre);
-  beam(0.12, apron, 2 * legZ, legX, yApron, L.centre);
+  beam(2 * legX, apron, 0.12, L.cx, yApron, L.centre - legZ);
+  beam(2 * legX, apron, 0.12, L.cx, yApron, L.centre + legZ);
+  beam(0.12, apron, 2 * legZ, L.cx - legX, yApron, L.centre);
+  beam(0.12, apron, 2 * legZ, L.cx + legX, yApron, L.centre);
   const legH = L.top - TOP.thick - L.floor;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) beam(0.5, legH, 0.5, sx * legX, L.floor + legH / 2, L.centre + sz * legZ);
-  for (const sz of [-1, 1]) beam(2 * legX, 0.35, 0.35, 0, L.floor + 2.2, L.centre + sz * legZ);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) beam(0.5, legH, 0.5, L.cx + sx * legX, L.floor + legH / 2, L.centre + sz * legZ);
+  for (const sz of [-1, 1]) beam(2 * legX, 0.35, 0.35, L.cx, L.floor + 2.2, L.centre + sz * legZ);
 
-  // Elbow pads, under each elbow.
+  // Elbow pads, diagonal: each off the centre line to its athlete's right, under his elbow.
   const padMat = new THREE.MeshStandardMaterial({ color: 0x1d2838, roughness: 0.75 });
   const padGeo = padGeometry();
-  for (const z of L.pads) {
+  for (const [x, z] of L.pads) {
     const pad = new THREE.Mesh(padGeo, padMat);
-    pad.position.set(0, L.top, z);
+    pad.position.set(x, L.top, z);
     table.add(pad);
+  }
+
+  // Touch pads, angled, beside each elbow pad on its athlete's right.
+  const touchMat = new THREE.MeshStandardMaterial({ color: 0x2a2233, roughness: 0.7 });
+  for (const side of ['me', 'opp']) {
+    const bar = touchPad(L.touch[side], touchMat);
+    bar.position.y = L.top;
+    table.add(bar);
   }
 
   // Hand pegs: mine on my left (world +x — the rig is mirrored), the opponent's on his.
@@ -181,7 +285,7 @@ export function createStage(scene, { padDistance }) {
   const pegGeo = new THREE.CylinderGeometry(PEG.radius, PEG.radius, PEG.height, 20);
   const baseGeo = new THREE.CylinderGeometry(PEG.radius * 2.2, PEG.radius * 2.6, 0.08, 24);
   for (const side of [1, -1]) {
-    const x = side * (TOP.width / 2 - PEG.inset);
+    const x = L.cx + side * (TOP.width / 2 - PEG.inset);
     const peg = new THREE.Mesh(pegGeo, chrome);
     peg.position.set(x, L.top + PEG.height / 2, L.centre);
     const base = new THREE.Mesh(baseGeo, steel);
@@ -195,7 +299,7 @@ export function createStage(scene, { padDistance }) {
     new THREE.MeshBasicMaterial({ map: floorTexture(), transparent: true, depthWrite: false }),
   );
   floor.rotation.x = -Math.PI / 2;
-  floor.position.set(0, L.floor, L.centre);
+  floor.position.set(L.cx, L.floor, L.centre);
   table.add(floor);
 
   return L;

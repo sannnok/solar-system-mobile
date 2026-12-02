@@ -19,13 +19,14 @@ import {
   GRIP_PARAMS,
   MatchSolver,
   PAD_DISTANCE,
+  PAD_LATERAL,
   PROFILES,
   TECHNIQUES,
   activationsFromDemands,
   naturalRotation,
   profileCaps,
 } from './data/match.js';
-import { STARTS, posesAt, simulateBout, traceAt, yieldAt } from './data/bout.js';
+import { STARTS, framesReached, posesAt, simulateBout, traceAt, yieldAt } from './data/bout.js';
 import { createMatchPanel } from './matchPanel.js';
 import { createMaximaPanel } from './maxima.js';
 import { createDrawer } from './drawer.js';
@@ -64,7 +65,7 @@ const scene = new THREE.Scene();
 const mirrored = new THREE.Group();
 mirrored.scale.x = -1;
 scene.add(mirrored);
-const table = createStage(scene, { padDistance: PAD_DISTANCE });
+const table = createStage(scene, { padDistance: PAD_DISTANCE, lateral: PAD_LATERAL });
 
 const rig = new Rig();
 const ghost = new Rig({ ghost: true });
@@ -82,7 +83,7 @@ muscles.captureRest();
 // (not mirrored — that would be a left arm). His pad and peg are the table's.
 const oppOuter = new THREE.Group();
 oppOuter.rotation.y = Math.PI;
-oppOuter.position.set(0, 0, PAD_DISTANCE);
+oppOuter.position.set(PAD_LATERAL, 0, PAD_DISTANCE);
 const oppMirror = new THREE.Group();
 oppMirror.scale.x = -1;
 oppOuter.add(oppMirror);
@@ -516,15 +517,10 @@ function playBout() {
       start: STARTS[m.start],
     });
     // The keyframes it reaches, each with its fingers closed (a few per tick).
-    const xs = bout.trace.map((e) => e.x);
-    const reach = { forward: Math.max(0, ...xs), backward: -Math.min(0, ...xs) };
+    const reached = framesReached(path, bout.trace);
     const digits = { forward: [], backward: [] };
     const todo = [];
-    for (const key of ['forward', 'backward']) {
-      const n = path[key].frames.length;
-      const last = Math.min(n - 1, Math.ceil(reach[key] * (n - 1)) + 1);
-      for (let i = 0; i <= last; i++) todo.push([key, i]);
-    }
+    for (const key of ['forward', 'backward']) for (const i of [...reached[key]].sort((a, b) => a - b)) todo.push([key, i]);
     const close = () => {
       if (m.anim?.result !== result) return;
       const t0 = performance.now();

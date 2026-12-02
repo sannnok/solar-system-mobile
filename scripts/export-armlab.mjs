@@ -36,7 +36,7 @@ register(
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = (p) => pathToFileURL(join(root, 'armwrestling/src', p)).href;
 const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST } = await import(src('render/rig.js'));
-const { TABLE } = await import(src('render/stage.js'));
+const { TABLE, tableLayout } = await import(src('render/stage.js'));
 const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
 const { MUSCLES } = await import(src('data/anatomy.js'));
 const { EXERCISES, RHYTHM, effort, phaseAt, poseAt } = await import(src('data/exercises.js'));
@@ -73,13 +73,26 @@ param('стол', 'table height', r(TABLE.top.height * 10, 1), 'см', 'от п�
 param('стол', 'tabletop thickness', r(TABLE.top.thick * 10, 1), 'см', 'толщина столешницы', 'оценка', 'в правилах нет', 'render/stage.js');
 param('стол', 'elbow pad size', r(TABLE.pad.size * 10, 1), 'см', 'сторона подушки под локоть', 'правило', WAF, 'render/stage.js');
 param('стол', 'elbow pad height', r(TABLE.pad.height * 10, 1), 'см', 'толщина подушки', 'правило', WAF, 'render/stage.js');
-param('стол', 'elbow to pad front', r(TABLE.pad.reach * 10, 1), 'см', 'от центра локтя до переднего края подушки', 'оценка', 'положение подушки в источниках расходится', 'render/stage.js');
+param('стол', 'elbow pad from edge', r(TABLE.pad.edge * 10, 1), 'см', 'от края стола со стороны спортсмена до подушки', 'правило', WAF, 'render/stage.js');
+param('стол', 'elbow pad over centre line', r(TABLE.pad.overlap * 10, 1), 'см', 'на сколько подушка заходит за центральную линию — к правой руке своего спортсмена на столе для правой руки: подушки стоят по диагонали', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad length', r(TABLE.touch.length * 10, 1), 'см', 'длина валика для пина', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad height', r(TABLE.touch.height * 10, 1), 'см', 'высота валика: пин — кисть проигравшего (от линии запястья до кончиков пальцев) касается его верха или уходит ниже (правило 5.3.2)', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad width', r(TABLE.touch.width * 10, 1), 'см', 'ширина валика', 'оценка', 'в найденных выдержках правил нет', 'render/stage.js');
+param('стол', 'touch pad from elbow pad', r(TABLE.touch.out * 10, 1), 'см', 'от угла подушки под локоть до внутреннего угла валика', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad from side edge', r(TABLE.touch.edge * 10, 1), 'см', 'от боковой кромки до внешнего угла валика', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad from peg', r(TABLE.touch.toPeg * 10, 1), 'см', 'от рукояти до внешнего угла валика (2¾ дюйма)', 'правило', WAF, 'render/stage.js');
+{
+  const [a, b] = tableLayout(M.PAD_DISTANCE, M.PAD_LATERAL).touch.me;
+  const slant = (Math.atan2(Math.abs(b[1] - a[1]), Math.abs(b[0] - a[0])) * 180) / Math.PI;
+  param('стол', 'touch pad slant', r(slant, 1), '°', 'наклон валика к поперечной оси стола: внутренним концом к середине', 'оценка', 'выведено из трёх расстояний правил; чертежа нет', 'render/stage.js');
+}
 param('стол', 'peg diameter', r(TABLE.peg.radius * 20, 2), 'см', 'диаметр штыря', 'правило', WAF, 'render/stage.js');
 param('стол', 'peg height', r(TABLE.peg.height * 10, 1), 'см', 'высота штыря над столешницей', 'правило', WAF, 'render/stage.js');
 param('рука', 'upper arm length', r(UPPER_LEN * 10, 1), 'см', 'от центра плеча до центра локтя', 'оценка', 'стилизованная геометрия', 'render/rig.js');
 param('рука', 'elbow to wrist', r(WRIST.length() * 10, 1), 'см', 'от центра локтя до запястья (по оси предплечья)', 'оценка', 'стилизованная геометрия', 'render/rig.js');
 param('рука', 'elbow centre over pad', 2.8, 'см', 'от центра локтя до поверхности подушки', 'оценка', 'мягкие ткани под локтём', 'render/overlays.js');
-param('схватка', 'PAD_DISTANCE', r(M.PAD_DISTANCE * 10, 1), 'см', 'между центрами локтей', 'оценка', 'не измерено', 'data/match.js');
+param('схватка', 'PAD_DISTANCE', r(M.PAD_DISTANCE * 10, 1), 'см', 'между центрами локтей вдоль стола', 'оценка', 'не измерено', 'data/match.js');
+param('схватка', 'PAD_LATERAL', r(M.PAD_LATERAL * 10, 1), 'см', 'между локтями поперёк стола: подушки по диагонали, каждая на 7,6 см вправо от центральной линии для своего спортсмена', 'правило', WAF, 'data/match.js');
 param('схватка', 'PAD_FRICTION', PAD_FRICTION, '', 'трение локтя о подушку (кожа по винилу)', 'оценка', 'не измерено; почти всегда используется до предела', 'data/mechanics.js');
 param('схватка', 'PINCH', M.MODEL.grip.PINCH, 'доля хвата', 'сила, которой держит замок больших пальцев, как доля силы на кистевом динамометре; на исход не влияет', 'оценка', 'порядок отношения щипка к хвату — Mathiowetz и др., 1985; что замок равен щипку — допущение', 'data/match.js');
 param('схватка', 'split', 0.5, 'доля', 'доля намерения соперника в направлении оспариваемой нагрузки W', 'гипотеза', 'проверяется только опытом: датчик силы между руками или видео; вилка 0.4–0.6 в matches', 'data/match.js');
@@ -547,8 +560,9 @@ for (const me of M.TECHNIQUES.map((t) => t.id)) {
           profile,
           start,
           r(res.margin, 5),
-          bout.winner ? bout.winner : bout.stall ? 'stall' : 'time',
+          bout.slip ? `slip_${bout.loser}` : bout.winner ? bout.winner : bout.stall ? 'stall' : 'time',
           bout.time === null ? '' : r(bout.time, 2),
+          bout.breakTime === null ? '' : r(bout.breakTime, 2),
           bout.stall ? r(bout.stall.since, 2) : '',
           r(bout.end.x, 4),
           y ? y.side : '',
@@ -569,7 +583,21 @@ for (const me of M.TECHNIQUES.map((t) => t.id)) {
         if (TRACED.some(([a, b, p, s]) => a === me && b === opp && p === profile && s === start)) {
           for (const e of bout.trace) {
             const y2 = BT.yieldAt(path, e.x);
-            traceRows.push([`${me}/${opp}/${profile}/${start}`, r(e.t, 2), r(e.x, 5), r(e.rate, 4), y2 ? r((y2.side === 'opp' ? 1 : -1) * y2.amount, 2) : 0, r(e.kg, 3), r(e.drive.me, 4), r(e.drive.opp, 4), r(e.fresh.me, 4), r(e.fresh.opp, 4), e.first.me.id, e.first.opp.id]);
+            traceRows.push([
+              `${me}/${opp}/${profile}/${start}`,
+              r(e.t, 2),
+              r(e.x, 5),
+              r(e.rate, 4),
+              y2 && !y2.pin ? r((y2.side === 'opp' ? 1 : -1) * y2.amount, 2) : '',
+              y2 && y2.pin ? r(y2.amount, 2) : '',
+              r(e.kg, 3),
+              r(e.drive.me, 4),
+              r(e.drive.opp, 4),
+              r(e.fresh.me, 4),
+              r(e.fresh.opp, 4),
+              e.first.me.id,
+              e.first.opp.id,
+            ]);
           }
         }
       }
@@ -584,15 +612,16 @@ table(
     ['profile', '', 'сила соперника (как в matches)'],
     ['start', '', 'старт: even ровно, me ты быстрее, opp он быстрее (реакция на 30 мс раньше, набор силы круче)'],
     ['margin', 'доля', 'перевес в замке (статика)'],
-    ['outcome', '', 'me — ты сломал, opp — тебя, stall — замок встал (оба на пределе, усталость одинаковая), time — без исхода за 30 с'],
-    ['time_s', 'с', 'когда сломал'],
+    ['outcome', '', 'me — ты прижал, opp — тебя, slip_me / slip_opp — у тебя / у него раскрылся хват (по правилам ремни и заново), stall — замок встал (оба на пределе, усталость одинаковая), time — без исхода за 30 с'],
+    ['time_s', 'с', 'пин: кисть проигравшего на валике (срыв + дожим), или когда раскрылся хват'],
+    ['break_s', 'с', 'когда звено проигравшего сдало: это модель считает; дожим после него — кинематика, 0,4 с'],
     ['stall_since_s', 'с', 'с какого момента замок стоит'],
-    ['end_x', '−1..1', 'где замок в конце: +1 — его срыв, −1 — твой (путь срыва в каждую сторону)'],
+    ['end_x', '−2..2', 'где замок в конце: ±1 — срыв, ±2 — пин (+ его, − твой)'],
     ['yield_side', '', 'кто уступил: me или opp'],
     ['yield_link', '', 'чьё звено уступает на этом пути'],
     ['yield_amount', '° / см / %', 'насколько уступило: градусы сустава, см смещения плеча или доля раскрытия хвата'],
     ['yield_unit', '', 'единица yield_amount'],
-    ...[0.25, 0.5, 1, 3].map((t) => [`x_at_${String(t).replace('.', '_')}s`, '−1..1', `где замок через ${t} с после «Марш!»`]),
+    ...[0.25, 0.5, 1, 3].map((t) => [`x_at_${String(t).replace('.', '_')}s`, '−2..2', `где замок через ${t} с после «Марш!»`]),
     ['kg_max', 'кг', 'наибольшая сила в замке за схватку'],
     ['kg_end', 'кг', 'сила в замке в конце'],
     ['fresh_me_end', 'доля', 'твоё самое уставшее звено: доля свежего максимума в конце'],
@@ -607,9 +636,10 @@ table(
   [
     ['bout', '', 'схватка: техники/сила соперника/старт'],
     ['t_s', 'с', 'время после «Марш!»'],
-    ['x', '−1..1', 'где замок: +1 — его срыв, −1 — твой'],
+    ['x', '−2..2', 'где замок: до ±1 срыв (+ его, − твой), от 1 до 2 дожим до валика'],
     ['rate', '1/с', 'скорость замка по этой линии'],
-    ['yield_deg', '° / см / %', 'то же в единицах уступающего звена: + у него, − у тебя'],
+    ['yield_deg', '° / см / %', 'на срыве — в единицах уступающего звена: + у него, − у тебя'],
+    ['pin_cm', 'см', 'на дожиме — на сколько кисть проигравшего выше верха его валика'],
     ['kg', 'кг', 'сила, с которой кисти давят друг на друга'],
     ['drive_me', '0..1', 'твоя активация: тонус стойки, потом набор силы'],
     ['drive_opp', '0..1', 'активация соперника'],

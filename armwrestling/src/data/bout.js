@@ -46,6 +46,10 @@ export const BOUT = {
   // the same fatigue rate, both limits fall in step and the stand-off holds.
   stall: 3, // s
   still: 0.002, // of the line
+  // After the break the hands go down onto the loser's touch pad. The model does
+  // not solve that (how the winner brings his body over the hands): it is drawn,
+  // and it takes this long — an estimate.
+  pin: 0.4, // s
 };
 
 /** A quicker start: earlier off the call and a steeper rise. */
@@ -82,18 +86,23 @@ export function endurance(share) {
   return -Math.log(share) / (BOUT.fatigue * share);
 }
 
-/** Where x falls on the line: the branch, the keyframe before it and how far past. */
+/**
+ * Where x falls on the line: the branch, the keyframe before it and how far
+ * past. Up to 1 the break (its keyframes, `breakFrames`), from 1 to 2 the pin.
+ */
 function locate(path, x) {
   const branch = x >= 0 ? path.forward : path.backward;
   const n = branch.frames.length;
-  const u = Math.min(Math.abs(x), 1) * (n - 1);
-  const i = Math.min(Math.floor(u), n - 2);
-  return { branch, i, w: u - i, n };
+  const nb = branch.breakFrames;
+  const a = Math.min(Math.abs(x), 2);
+  const u = a <= 1 || n === nb ? Math.min(a, 1) * (nb - 1) : nb - 1 + (a - 1) * (n - nb);
+  const i = Math.max(0, Math.min(Math.floor(u), n - 2));
+  return { branch, i, w: Math.min(1, u - i), n };
 }
 
-/** Each athlete's links per unit at x, blended between keyframes. */
+/** Each athlete's links per unit at x (on the break), blended between keyframes. */
 function unitAt(path, x) {
-  const { branch, i, w } = locate(path, x);
+  const { branch, i, w } = locate(path, Math.max(-1, Math.min(1, x)));
   const [a, b] = [branch.statics[i], branch.statics[i + 1]];
   const side = (s) => {
     const loads = {};
@@ -112,7 +121,7 @@ function unitAt(path, x) {
 function slopesAt(path, x, dir) {
   const forward = x > 0 || (x === 0 && dir > 0);
   const branch = forward ? path.forward : path.backward;
-  const n = branch.frames.length;
+  const n = branch.breakFrames;
   const u = Math.min(Math.abs(x), 1) * (n - 1);
   const outward = forward === dir > 0;
   const i = Math.max(0, Math.min(n - 2, outward ? Math.floor(u) : Math.ceil(u) - 1));
@@ -174,6 +183,7 @@ export function simulateBout(path, { capsMe, capsOpp, start = STARTS.even, maxTi
   let t = 0;
   let winner = null;
   let stall = null;
+  let breakTime = null;
   for (; t <= maxTime + 1e-9; t += BOUT.dt) {
     const drive = { me: activation(t, start.me), opp: activation(t, start.opp) };
     const unit = unitAt(path, x);
@@ -245,9 +255,20 @@ export function simulateBout(path, { capsMe, capsOpp, start = STARTS.even, maxTi
     x += rate * BOUT.dt;
     if (x >= 1 || x <= -1) {
       winner = x >= 1 ? 'me' : 'opp';
-      x = Math.max(-1, Math.min(1, x));
+      x = Math.sign(x);
       t += BOUT.dt;
+      breakTime = t;
       trace.push({ ...trace[trace.length - 1], t, x, rate });
+      // Then the pin, unless the grip opened: the hands go down onto the loser's pad.
+      const branch = winner === 'me' ? path.forward : path.backward;
+      if (!branch.slip) {
+        const steps = Math.round(BOUT.pin / BOUT.dt);
+        for (let k = 1; k <= steps; k++) {
+          t += BOUT.dt;
+          x = Math.sign(x) * (1 + k / steps);
+          trace.push({ ...trace[trace.length - 1], t, x, rate: Math.sign(x) / BOUT.pin, pin: true });
+        }
+      }
       break;
     }
     // A stand-off: both at full drive and the lock still for BOUT.stall seconds.
@@ -262,7 +283,10 @@ export function simulateBout(path, { capsMe, capsOpp, start = STARTS.even, maxTi
   return {
     trace,
     winner,
+    // The pin (or, when the grip opened, the moment it did) and the break before it.
     time: winner ? t : null,
+    breakTime,
+    slip: Boolean(winner && branch.slip),
     link: winner ? branch.link : null,
     loser: winner ? (winner === 'me' ? 'opp' : 'me') : null,
     stall,
@@ -278,12 +302,31 @@ export function simulateBout(path, { capsMe, capsOpp, start = STARTS.even, maxTi
 export function yieldAt(path, x) {
   if (Math.abs(x) < 1e-9) return null;
   const branch = x > 0 ? path.forward : path.backward;
+  // In the pin: how high the loser's hand is over his touch pad.
+  if (Math.abs(x) > 1) {
+    const { i, w } = locate(path, x);
+    const h = branch.heights[i] + (branch.heights[i + 1] - branch.heights[i]) * w;
+    return { side: branch.loser, link: branch.link, pin: true, amount: Math.max(0, h), unit: 'см' };
+  }
   const q = branch.link.joint;
   const { YIELD, YIELD_BODY } = MODEL.breakdown;
-  const f = Math.min(1, Math.abs(x));
+  // The break's keyframes are evenly spaced in the yield (breakdown's t); a break cut short at the pad ends early.
+  const f = (Math.abs(x) * (branch.breakFrames - 1)) / (branch.breakCount - 1);
   if (q === 'grip') return { side: branch.loser, link: branch.link, amount: f * 100, unit: '%' };
   if (q in YIELD) return { side: branch.loser, link: branch.link, amount: (f * YIELD[q] * 180) / Math.PI, unit: '°' };
   return { side: branch.loser, link: branch.link, amount: f * YIELD_BODY * 10, unit: 'см' };
+}
+
+/** The keyframes a trace reaches on each branch (for closing the fingers ahead of playback). */
+export function framesReached(path, trace) {
+  const out = { forward: new Set([0]), backward: new Set([0]) };
+  for (const e of trace) {
+    const { branch, i } = locate(path, e.x);
+    const key = branch === path.forward ? 'forward' : 'backward';
+    out[key].add(i);
+    out[key].add(Math.min(i + 1, branch.frames.length - 1));
+  }
+  return out;
 }
 
 /** The lock's place at time t of a trace (interpolated), and the trace entry before it. */

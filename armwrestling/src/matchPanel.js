@@ -254,8 +254,9 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       }
       const sec = (x) => `${x.toFixed(x < 10 ? 2 : 1).replace('.', ',')} с`;
       const where = (p) => {
-        if (!p || p.amount < 0.5) return 'замок на месте';
+        if (!p || (!p.pin && p.amount < 0.5)) return 'замок на месте';
         const who = p.side === 'opp' ? 'у него' : 'у тебя';
+        if (p.pin) return `${who}: рука ${p.amount < 0.5 ? 'на валике' : `в ${Math.round(p.amount)} см над валиком`}`;
         const what = p.unit === '%' ? `${p.link.action.name.toLowerCase()} раскрыт на ${Math.round(p.amount)}%` : `${p.link.action.name.toLowerCase()} −${Math.round(p.amount)}${p.unit === '°' ? '°' : ' см'}`;
         return `${who}: ${what}`;
       };
@@ -267,9 +268,13 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       } else {
         const { winner, link, stall } = outcome;
         el.verdict.dataset.winner = winner ?? 'even';
-        if (winner) {
-          el.verdict.textContent = winner === 'me' ? `Ты ломаешь за ${sec(outcome.time)}` : `Тебя ломают за ${sec(outcome.time)}`;
-          el.detail.textContent = `${winner === 'me' ? 'У соперника' : 'У тебя'} сдаёт ${failure({ action: link.action })}. Сила в замке ${kgText}.`;
+        if (winner && outcome.slip) {
+          el.verdict.dataset.winner = 'even';
+          el.verdict.textContent = `${winner === 'me' ? 'У него' : 'У тебя'} раскрылся хват`;
+          el.detail.textContent = `На ${sec(outcome.breakTime)} кисть вышла из захвата. По правилам WAF — перезахват в ремнях и заново.`;
+        } else if (winner) {
+          el.verdict.textContent = winner === 'me' ? `Ты прижал за ${sec(outcome.time)}` : `Тебя прижали за ${sec(outcome.time)}`;
+          el.detail.textContent = `Слом на ${sec(outcome.breakTime)} — ${winner === 'me' ? 'у соперника' : 'у тебя'} сдаёт ${failure({ action: link.action })}; дальше рука на валик. Сила в замке ${kgText}.`;
         } else if (stall) {
           el.verdict.textContent = `Стоп с ${sec(stall.since)}`;
           el.detail.textContent = position && position.amount >= 0.5
@@ -286,7 +291,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
         const pts = [];
         for (const e of trace) {
           if (e.t > t) break;
-          pts.push(`${((100 * e.t) / T).toFixed(2)},${(12 - 11 * e.x).toFixed(2)}`);
+          pts.push(`${((100 * e.t) / T).toFixed(2)},${(12 - 11 * Math.max(-1, Math.min(1, e.x))).toFixed(2)}`);
         }
         const line = pts.join(' L');
         const id = 'bout';

@@ -100,15 +100,21 @@ UI text is in Russian, and so is the conversation with the user.
   - `MatchSolver.muscles(result, settings)`; min/max with pad, trunk, grip,
     and the shoulder on action maxima. No force–length yet.
 - `data/bout.js`, the bout in time (stage 1, "▶ Схватка" replaces the break):
-  - `MatchSolver.boutPath(result)`: the lock line x ∈ [−1, 1] from both breaks
-    (`breakdown(result, count, loser)`), with `#statics` at every keyframe
-    (`perUnit`: signed loads per unit of W, pad shared as solve shares it).
+  - `MatchSolver.boutPath(result)`: the lock line x from both breaks
+    (`breakdown(result, count, loser)`), with `#statics` at every break
+    keyframe (`perUnit`: signed loads per unit of W, pad shared as solve
+    shares it); |x| ≤ 1 is the break, 1..2 the pin (`#pinFrames`: the grip
+    driven to the inner end of the loser's touch pad until `#handLow` reaches
+    its top; `heights` per keyframe). The pin is kinematics (BOUT.pin = 0.4 s):
+    with the pin's own statics nearly every bout stalls after the break,
+    because the winner's body over the hands is not solved — stage 2.
   - Each link holds max × activation (tone 0.1, reaction, rise) × fatigue (Ma
     2009, k = 1/min on load/fresh max) × Hill force–velocity (arm and shoulder
     angles only; trunk and grip none). The lock's rate is where both limits
-    meet (scan + bisection); no inertia. Ends: break at |x| = 1, stall after 3 s
-    still at full drive (with one k, equal all-out athletes fatigue in step, so
-    a stall is final), or 30 s.
+    meet (scan + bisection); no inertia. Ends: pin (break at |x| = 1, then
+    the drawn pin to 2), a grip slip (rules: straps and restart), a stall after
+    3 s still at full drive (with one k, equal all-out athletes fatigue in step,
+    so a stall is final), or 30 s.
   - main.js: "Готовы…" while the path, the bout and the grasps at the reached
     keyframes are computed in chunks, then playback (sped up past 4 s) with
     live muscles, a timer and the lock's trace in `#m-range`. The "Старт" chip
@@ -134,27 +140,41 @@ UI text is in Russian, and so is the conversation with the user.
 - The table is world-space and built to WAF (`render/stage.js`): the elbow pad's
   top is y = 0.14, the tabletop y = −0.37, the floor ~ −10.5. Cable posts stand
   on the tabletop or, past its edge, on the floor.
+  - Elbow pads are diagonal: each crosses the centre line by ½ in to its
+    athlete's right (right-arm table), 2 in from his edge, so the opponent's
+    elbow is `PAD_LATERAL` = 15.2 cm to my left (+x: my right is −x in the
+    mirrored world). `tableLayout(padDistance, lateral)`; the centre line is at
+    `cx = lateral / 2`.
+  - Touch pads (10 × 4 in) sit by the pegs on each athlete's right, slanted in
+    to the middle (outer corner ½ in from the side edge and 2¾ in from the peg,
+    inner corner 5 in from the elbow pad; slant ~21° and the 4 in width are
+    derived — the WAF site and PDFs are blocked here, only search excerpts).
+  - Pin (WAF 5.3.2): any part of the loser's hand from the natural wrist line
+    to the fingertips touches or goes below the pad's top; only on the winner's
+    side (5.2.8).
 
 ## What the model says, and what is open
 
-- Hook beats top by about 10% at equal maxima, because the top's radial deviation
-  limits it. Against a toproller profile, top wins by about 31%. These numbers
-  moved a lot as the grip geometry improved (+6% → +45% → +12% → +10% with the
-  shoulder free in the lock), so be careful with any change to `PROFILE`, `WEB`
-  or `BEAR` in match.js.
+- Hook beats top by about 15% at equal maxima, because the top's radial deviation
+  limits it. Against a toproller profile, top wins by about 28%. These numbers
+  moved a lot as the geometry improved (+6% → +45% → +12% → +10% with the
+  shoulder free in the lock → +15% with the elbows on WAF's diagonal pads), so
+  be careful with any change to `PROFILE`, `WEB`, `BEAR` or `PAD_LATERAL`.
 - The pad halves the shoulder and trunk load on average, and its friction is
   almost always used to the limit, so μ matters and is unmeasured.
-- Hook vs hook: of a 17 kg pull towards the opponent, the trunk holds 12 kg and
-  pad friction 5 kg. With arms 3× typical on a typical trunk, the trunk is at ~90%.
+- Hook vs hook: of an 18 kg pull towards the opponent, the trunk holds 14 kg and
+  pad friction 4 kg. With arms 3× typical on a typical trunk, the trunk is at ~93%.
 - The press from a neutral lock loses to every technique (forearm rotation or
-  wrist first); the triceps loads ~30% with the shoulder over the hand.
+  wrist first): hook −32%, top −28%, side −14%; the triceps loads ~46% with the
+  shoulder over the hand.
 - Shoulder and trunk did not resolve the deep-grip disagreement: at typical
   maxima they are never the weak link.
-- Height is worth 8–15% per cm (it was reported as 15–30% while the code shifted
-  each hand by the full height instead of half).
+- Height is worth about 8% per cm (it was reported as 15–30% while the code
+  shifted each hand by the full height instead of half).
 - The verdict rests on the contested direction W = split·E_opp − (1−split)·E_me
-  with split 0.5. At 0.4/0.6 the verdict moves in three of six technique pairs
-  (top/side −7…+25%); hook/top is stable. The panel shows this range.
+  with split 0.5. At 0.4/0.6 the verdict moves in two of six technique pairs
+  (side/top −7…+8%, hook/side −9…+3%); hook/top is stable. The panel shows
+  this range.
 - The force in the verdict is the contact force s·|W.F|; `newtons` is the scale s.
 - Arm lengths at equal maxima: a forearm 11% longer loses 7% in side vs side, a
   hand 8% larger loses 13% in hook vs hook, the upper arm's length barely
@@ -163,19 +183,21 @@ UI text is in Russian, and so is the conversation with the user.
   strength; in hook vs top the toproller's humerus bends more than it twists.
 - Hook against hook is held by the palms; top against top by fingers and thumbs;
   the top roll loads the hooker's fingers about three times as hard.
-- The grip slips only with strong arms on a grip on the fingers: for the lower hand
-  once it is ≥ 2.5 cm lower, and for the hooker against a top roll.
-- The muscle model agrees on the winner in 86% of the export, but not where the
-  top is involved: hook vs top +10% by actions, −19% by muscles (shared FCR for
-  cupping and lifting about −16 points, moment arms by pose −13). Cupping and
+- The grip slips only with strong arms on a grip on the fingers, for the hooker
+  against a top roll. (With the elbows in line the lower hand's grip opened
+  from 2.5 cm; on the diagonal pads it reaches ~90% but the wrist gives first.)
+- The muscle model agrees on the winner in 85% of the export, but not where the
+  top is involved: hook vs top +15% by actions, −28% by muscles (shared FCR for
+  cupping and lifting about −24 points, moment arms by pose −19). Cupping and
   lifting together reach 83% of the box of the two maxima. Robust to priors and
   grouping (0–6 points); the pose part lacks force–length. A hypothesis for a
   dynamometer at an angle, not a correction to the action model.
-- Bouts (export `bouts`, 192): half stall, nearly all at the wrist; breaks take
-  0.3–3.4 s. A yielding athlete gains leverage along the break path, so the
-  margin rises then falls: hook vs hook with a quicker start takes ~40° of the
-  wrist and stands; hook vs top at equal maxima takes ~12° of the riser and
-  stands; side pressure, once started, goes through. Hypotheses for video.
+- Bouts (export `bouts`, 192, diagonal pads): 72% end in a pin, 27% stall,
+  mostly at the riser and the cup; breaks take 0.3–4.7 s (median 0.4). A
+  yielding athlete gains leverage along the break path, so the margin rises
+  then falls: hook vs hook with a quicker start takes ~38° of the wrist and
+  stands; hook vs top at equal maxima takes ~12° of the riser and stands; side
+  vs side with a quicker start pins. Hypotheses for video.
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a

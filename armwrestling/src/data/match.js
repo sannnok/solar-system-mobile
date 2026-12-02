@@ -42,11 +42,33 @@
 
 import * as THREE from 'three';
 import { BASE_SIZE, Rig } from '../render/rig.js';
+import { tableLayout, touchPadFromElbow } from '../render/stage.js';
 import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
 
-export const PAD_DISTANCE = 3.2; // dm, elbow to elbow
+export const PAD_DISTANCE = 3.2; // dm, elbow to elbow along the table
+/**
+ * How far the opponent's elbow sits to my left, dm. On a WAF right-arm table
+ * each elbow pad crosses the centre line by 1.3 cm to its athlete's right, so
+ * the pads — and the elbows on them — sit 2 × 7.6 cm apart across the table:
+ * diagonally, not in line (render/stage.js).
+ */
+export const PAD_LATERAL = 1.52;
+
+/**
+ * The touch pad each athlete is pinned on, from his own elbow: dm to his
+ * right and forward, and its top's height (world y). WAF rules, 5.3.2: a pin
+ * is any part of the loser's hand from the natural wrist line to the
+ * fingertips touching or going below the pad.
+ */
+const TOUCH = touchPadFromElbow(tableLayout(PAD_DISTANCE, PAD_LATERAL).elbowForward.me);
+/** Where the grip is aimed in a pin: this far over the pad's top, dm, and then lower if it takes that. */
+const PIN_ABOVE = 0.4;
+/** Hand-local points from the wrist line to the curled fingers, dm: what may touch the pad. */
+const HAND_POINTS = [];
+for (const y of [0, 0.45, 0.9]) for (const x of [-0.12, 0.12]) for (const z of [-0.32, 0.32]) HAND_POINTS.push(new THREE.Vector3(x, y, z));
+for (const z of [-0.3, 0, 0.3]) HAND_POINTS.push(new THREE.Vector3(-0.25, 1.05, z));
 const DEG = Math.PI / 180;
 const G = 9.81;
 const GRIP_ACTION = ACTIONS.find((a) => a.id === 'grip');
@@ -237,7 +259,7 @@ function place(opponent) {
   mirror.add(rig.root);
   if (opponent) {
     outer.rotation.y = Math.PI;
-    outer.position.set(0, 0, PAD_DISTANCE);
+    outer.position.set(PAD_LATERAL, 0, PAD_DISTANCE);
   }
   outer.updateMatrixWorld(true);
   return { rig, outer };
@@ -487,10 +509,11 @@ export class MatchSolver {
     this.me.rig.setSize(sizes.me);
     this.opp.rig.setSize(sizes.opp);
     const reach = (z) => z.forearm + z.hand;
-    const elbows = (PAD_DISTANCE * (reach(sizes.me) + reach(sizes.opp))) / (2 * reach(BASE_SIZE));
+    const scale = (reach(sizes.me) + reach(sizes.opp)) / (2 * reach(BASE_SIZE));
+    const elbows = PAD_DISTANCE * scale;
 
     // 1. Lock: both arms settle into one grip, then a tiny shift closes any rounding gap.
-    this.opp.outer.position.set(0, 0, elbows);
+    this.opp.outer.position.set(PAD_LATERAL * scale, 0, elbows);
     this.opp.outer.updateMatrixWorld(true);
     const targetMe = toRad(techMe.pose);
     const targetOpp = toRad(techOpp.pose);
@@ -783,35 +806,107 @@ export class MatchSolver {
     return { loser, link, frames };
   }
 
+  /** How low the hand of `side` reaches now, world y (dm): the lowest of HAND_POINTS. */
+  #handLow(side) {
+    let low = Infinity;
+    const p = new THREE.Vector3();
+    for (const q of HAND_POINTS) low = Math.min(low, p.copy(q).applyMatrix4(side.rig.hand.matrixWorld).y);
+    return low;
+  }
+
+  /** Where the touch pad of `loser` is, world: the middle of its top. */
+  #touchPad(loser, pose) {
+    const side = this[loser];
+    side.rig.update(pose);
+    const elbow = side.rig.forearm.getWorldPosition(new THREE.Vector3());
+    const right = new THREE.Vector3(1, 0, 0).transformDirection(side.rig.root.matrixWorld).setY(0).normalize();
+    const forward = new THREE.Vector3(0, 0, 1).transformDirection(side.rig.root.matrixWorld).setY(0).normalize();
+    return elbow.addScaledVector(right, TOUCH.right).addScaledVector(forward, TOUCH.forward).setY(TOUCH.top);
+  }
+
+  /**
+   * The pin after a break: the winner drives the locked hands down onto the
+   * loser's touch pad (his right: the winner's side of the table), both arms
+   * following, the loser's softly and the winner's as he drives. Keyframes
+   * until the loser's hand is at the pad's top, or `count` (and a few more,
+   * aimed lower) if it never gets there.
+   */
+  #pinFrames(result, from, loser, count) {
+    const winner = loser === 'me' ? 'opp' : 'me';
+    const start = { me: { ...from.me }, opp: { ...from.opp } };
+    const poses = { me: { ...from.me }, opp: { ...from.opp } };
+    const pad = this.#touchPad(loser, poses[loser]);
+    this.opp.rig.update(poses.opp);
+    const grip = this.#point(this.me, poses.me, result.at.me);
+    const free = [...ARM.map((k) => [poses.me, k]), ...ARM.map((k) => [poses.opp, k])];
+    const frames = [];
+    for (let i = 1; i <= count + 8; i++) {
+      const t = i / count; // past 1 the grip is aimed below the pad's top
+      const goal = grip.clone().lerp(pad.clone().setY(pad.y + PIN_ABOVE * (2 - t)), Math.min(t, 1));
+      if (t > 1) goal.y = pad.y + PIN_ABOVE * (2 - t);
+      this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses.me ? start.me : start.opp), {
+        goal,
+        stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
+        hold: 4 * GAP,
+      });
+      frames.push({ me: { ...poses.me }, opp: { ...poses.opp } });
+      this[loser].rig.update(poses[loser]);
+      if (this.#handLow(this[loser]) <= TOUCH.top) break;
+    }
+    return { frames, pad };
+  }
+
   /**
    * The way a lock can go in a bout (data/bout.js): from the settled lock to
-   * his break (`forward`, the way he gives) and to mine (`backward`), each as
-   * `count` keyframes with the statics of every one — the links per unit of
-   * the contested wrench, the force per unit and how far each trunk has
-   * moved. When it is the fingers that give, the hands come apart and the
-   * statics stay those of the lock.
+   * his pin (`forward`, the way he gives) and to mine (`backward`). First the
+   * break (breakdown), with the statics at every keyframe — the links per unit
+   * of the contested wrench and the force per unit; then the pin, the hands
+   * driven down onto the loser's touch pad, cut where his hand first reaches
+   * the pad's top — the pin by the rules. The pin is kinematics only: the
+   * model does not solve how the winner brings his body over the hands, so
+   * the bout is decided at the break. `heights` is how high the loser's hand
+   * is over his pad at every keyframe, cm. When it is the fingers that give,
+   * the hands come apart: no pin, and the statics stay those of the lock.
    */
-  boutPath(result, count = 12) {
+  boutPath(result, count = 12, pinCount = 8) {
+    const ctx = {
+      techMe: TECHNIQUES.find((t) => t.id === result.settings.me),
+      techOpp: TECHNIQUES.find((t) => t.id === result.settings.opp),
+      g: result.grip,
+      at: result.at,
+      capsMe: result.settings.capsMe,
+      capsOpp: result.settings.capsOpp,
+      pad: result.settings.pad,
+      split: result.settings.split,
+    };
     const branch = (loser) => {
       const { link, frames } = this.breakdown(result, count, loser);
       frames[0] = { me: { ...result.poses.meRad }, opp: { ...result.poses.oppRad } };
       const slip = link.joint === 'grip';
-      const ctx = {
-        techMe: TECHNIQUES.find((t) => t.id === result.settings.me),
-        techOpp: TECHNIQUES.find((t) => t.id === result.settings.opp),
-        g: result.grip,
-        at: result.at,
-        capsMe: result.settings.capsMe,
-        capsOpp: result.settings.capsOpp,
-        pad: result.settings.pad,
-        split: result.settings.split,
+      const height = (f) => {
+        this[loser].rig.update(f[loser]);
+        return (this.#handLow(this[loser]) - this.#touchPad(loser, frames[0][loser]).y) * 10;
       };
-      const statics = frames.map((f, i) => {
+      // A break that already brings his hand to the pad is the pin itself.
+      const heights = [];
+      for (const f of frames) {
+        heights.push(height(f));
+        if (!slip && heights.at(-1) <= 0) break;
+      }
+      frames.length = heights.length;
+      const breakFrames = frames.length;
+      if (!slip && heights.at(-1) > 0) {
+        for (const f of this.#pinFrames(result, frames.at(-1), loser, pinCount).frames) {
+          frames.push(f);
+          heights.push(height(f));
+        }
+      }
+      const statics = frames.slice(0, breakFrames).map((f, i) => {
         if (slip || i === 0) return { perUnit: result.perUnit, contact: result.wrench.F.length() };
         const st = this.#statics(f.me, f.opp, ctx);
         return { perUnit: st.perUnit, contact: st.wrench.F.length() };
       });
-      return { loser, link, frames, statics, slip };
+      return { loser, link, frames, statics, slip, heights, breakFrames, breakCount: count, pinned: !slip && heights.at(-1) <= 0 };
     };
     this.me.rig.setSize(result.sizes.me);
     this.opp.rig.setSize(result.sizes.opp);

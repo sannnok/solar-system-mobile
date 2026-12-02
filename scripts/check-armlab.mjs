@@ -168,21 +168,24 @@ expect(Math.abs(along - 2) < 1e-9, 'Кисть на 2 см выше: точка 
 const high = match('top', 'top', { height: 1.5 }).margin;
 const low = match('top', 'top', { height: -1.5 }).margin;
 expect(high > 0.1 && low < -0.1, 'Чья кисть выше, тот в выигрыше', `выше ты ${pct(high)}, выше соперник ${pct(low)}`);
-// A real 3 cm between the hands, on the fingers (the grip opens from about 2.5 cm).
-const shallow = match('top', 'top', { depth: 0, height: 3 }, STRONG);
-const deep = match('top', 'top', { depth: 0.9, height: 3 }, STRONG);
+// On the fingers with strong arms, the top roll opens the hooker's hand. (With the
+// elbows in line it was the lower hand's grip that opened from 2.5 cm; on the WAF
+// diagonal pads the lower hand's grip reaches ~90% but its radial lift gives first.)
+const shallow = match('hook', 'top', { depth: 0 }, STRONG);
+const deep = match('hook', 'top', { depth: 0.9 }, STRONG);
+const lowered = match('top', 'top', { depth: 0, height: 3 }, STRONG);
 expect(
-  shallow.opp[0].joint === 'grip',
-  'Хват на пальцах, сильные руки, нижняя кисть на 3 см ниже: у неё раскрывается хват',
-  `первым сдаётся «${shallow.opp[0].action.name.toLowerCase()}»`,
+  shallow.me[0].joint === 'grip' && lowered.opp[0].joint !== 'grip' && share(lowered.opp, 'grip') > 0.8,
+  'Хват на пальцах, сильные руки: верх раскрывает хват крюковику; у нижней кисти хват близок к пределу, но первой сдаётся кисть',
+  `у крюковика первым сдаётся «${shallow.me[0].action.name.toLowerCase()}»; нижняя кисть на 3 см: хват ${pct(share(lowered.opp, 'grip'))}, первым — «${lowered.opp[0].action.name.toLowerCase()}»`,
 );
 expect(
-  share(deep.opp, 'grip') < share(shallow.opp, 'grip') && deep.opp[0].joint !== 'grip',
-  'Глубокий хват держит пальцы нижней кисти',
-  `хват ${pct(share(shallow.opp, 'grip'))} на мелком → ${pct(share(deep.opp, 'grip'))} на глубоком`,
+  share(deep.me, 'grip') < share(shallow.me, 'grip') && deep.me[0].joint !== 'grip',
+  'Глубокий хват держит пальцы крюковика',
+  `хват ${pct(share(shallow.me, 'grip'))} на мелком → ${pct(share(deep.me, 'grip'))} на глубоком`,
 );
-const strapped = match('top', 'top', { depth: 0, height: 3, straps: true }, STRONG);
-expect(!strapped.opp.some((d) => d.joint === 'grip'), 'Ремни снимают нагрузку с пальцев');
+const strapped = match('hook', 'top', { depth: 0, straps: true }, STRONG);
+expect(!strapped.me.some((d) => d.joint === 'grip'), 'Ремни снимают нагрузку с пальцев');
 let worstGap = 0;
 for (const a of TECHNIQUES) {
   for (const b of TECHNIQUES) {
@@ -197,9 +200,9 @@ for (const a of TECHNIQUES) {
 }
 expect(worstGap < 0.1, 'Срыв: руки остаются в замке, пока ломается сустав', `зазор до ${(worstGap * 10).toFixed(1)} см`);
 const slip = solver.breakdown(shallow);
-solver.me.rig.update(slip.frames.at(-1).me);
-const out = solver.me.rig.hand.localToWorld(shallow.at.me.clone()).distanceTo(shallow.dock);
-expect(slip.link.joint === 'grip' && out > 0.5, 'Срыв хвата: кисть победителя выходит из захвата', `на ${(out * 10).toFixed(0)} см`);
+solver.opp.rig.update(slip.frames.at(-1).opp);
+const out = solver.opp.rig.hand.localToWorld(shallow.at.opp.clone()).distanceTo(shallow.dock);
+expect(slip.link.joint === 'grip' && slip.loser === 'me' && out > 0.5, 'Срыв хвата: кисть победителя выходит из захвата', `на ${(out * 10).toFixed(0)} см`);
 
 // Where the grip holds (palm, each one's fingers, thumb lock), at the force the match breaks.
 const zonesHook = match('hook', 'hook').zones;
@@ -664,7 +667,7 @@ for (const a of TECHNIQUES) for (const b of TECHNIQUES) if (a.id !== b.id) boutP
 for (const [a, b] of boutPairs) {
   const { res, bout, at } = boutOf(a, b);
   for (const e of bout.trace) {
-    if (e.rate === 0 || Math.abs(e.rate) >= BT.BOUT.maxRate) continue;
+    if (e.pin || e.rate === 0 || Math.abs(e.rate) >= BT.BOUT.maxRate) continue;
     for (const side of ['me', 'opp']) worstMeet = Math.max(worstMeet, Math.abs(Math.max(...e.links[side].map((k) => k.share)) - e.drive[side]));
   }
   if (Math.abs(res.margin) > 0.03 && Math.sign(at(0.6)) !== Math.sign(res.margin)) headStart = false;
@@ -682,9 +685,9 @@ expect(
 );
 const breakTimes = [1.6, 2, 3].map((k) => boutOf('hook', 'hook', { capsMe: scaled(k) }).bout);
 expect(
-  breakTimes.every((b) => b.winner === 'me') && breakTimes[0].time > breakTimes[1].time && breakTimes[1].time > breakTimes[2].time,
+  breakTimes.every((b) => b.winner === 'me') && breakTimes[0].breakTime > breakTimes[1].breakTime && breakTimes[1].breakTime > breakTimes[2].breakTime,
   'Чем больше перевес, тем быстрее ломает: уступающий держит больше, чем изометрически, и тормозит замок',
-  `сильнее в 1,6 / 2 / 3 раза: ${breakTimes.map((b) => b.time.toFixed(2)).join(' / ')} с`,
+  `сильнее в 1,6 / 2 / 3 раза: слом на ${breakTimes.map((b) => b.breakTime.toFixed(2)).join(' / ')} с`,
 );
 let tiring = true;
 for (const { bout } of [quick, boutOf('hook', 'top')]) {
@@ -707,6 +710,75 @@ expect(
   quickStop !== null && quickStop > 0.5 && quickStop < 0.99 && sideQuick.winner === 'me' && hookTopBout.stall && hookTopBout.stall.x > 0.1 && hookTopBout.stall.x < 0.6,
   'Кисть, отобранная наполовину, встаёт: уступающий выигрывает рычаг; боковое, начавшись, идёт до конца',
   `крюк/крюк с быстрым стартом — стоп на ${BT.yieldAt(quick.path, quickStop).amount.toFixed(0)}° его кисти; крюк/верх — стоп на ${BT.yieldAt(boutOf('hook', 'top').path, hookTopBout.stall.x).amount.toFixed(0)}° подъёма; боковое/боковое — слом за ${sideQuick.time.toFixed(2)} с`,
+);
+
+// ── the table and the pin by the WAF rules (render/stage.js, MatchSolver.boutPath) ──
+console.log('\nСтол и пин по правилам WAF');
+const ST = await import('../armwrestling/src/render/stage.js');
+const { PAD_DISTANCE: PD, PAD_LATERAL: PL } = await import('../armwrestling/src/data/match.js');
+const lay = ST.tableLayout(PD, PL);
+const WAF = ST.TABLE;
+const cmOf = (v) => v * 10;
+// Each elbow pad crosses the centre line by ½ in to its athlete's right (mine: −x).
+const padOff = [lay.pads[0][0] - lay.cx, lay.pads[1][0] - lay.cx].map(cmOf);
+const backs = [cmOf(lay.pads[0][1] - WAF.pad.size / 2 - lay.near), cmOf(lay.far - lay.pads[1][1] - WAF.pad.size / 2)];
+const over = match('hook', 'top');
+// The lock closes its last rounding gap by moving the opponent a fraction of a millimetre.
+const elbowsOver = Math.abs(over.offset.x - lay.pads[1][0]) < 0.01 && Math.abs(lay.pads[0][0]) < 1e-9;
+expect(
+  Math.abs(padOff[0] + 7.6) < 0.05 && Math.abs(padOff[1] - 7.6) < 0.05 && backs.every((b) => Math.abs(b - 5.1) < 0.05) && elbowsOver,
+  'Подушки под локоть по диагонали: каждая заходит за центральную линию на 1,3 см вправо от своего спортсмена, в 5,1 см от его края; локти над ними',
+  `от центральной линии ${padOff.map((v) => v.toFixed(1)).join(' и ')} см, между локтями поперёк стола ${cmOf(PL).toFixed(1)} см`,
+);
+// The touch pads: 10 × 4 in, on each athlete's right by the peg.
+let touchOk = true;
+const touchNotes = [];
+for (const side of ['me', 'opp']) {
+  const [a, b, c, d] = lay.touch[side];
+  const len = cmOf(Math.hypot(b[0] - a[0], b[1] - a[1]));
+  const wid = cmOf(Math.hypot(d[0] - a[0], d[1] - a[1]));
+  const rightSign = side === 'me' ? -1 : 1;
+  const edge = cmOf(WAF.top.width / 2 - rightSign * (a[0] - lay.cx));
+  const pegX = lay.cx + rightSign * (WAF.top.width / 2 - WAF.peg.inset);
+  const toPeg = cmOf(Math.hypot(a[0] - pegX, a[1] - lay.centre));
+  const pad = lay.pads[side === 'me' ? 0 : 1];
+  const forwardSign = side === 'me' ? 1 : -1;
+  const corner = [pad[0] + (rightSign * WAF.pad.size) / 2, pad[1] + (forwardSign * WAF.pad.size) / 2];
+  const toPad = cmOf(Math.hypot(b[0] - corner[0], b[1] - corner[1]));
+  const onRight = [a, b, c, d].every((p) => rightSign * (p[0] - lay.cx) > 0);
+  touchOk &&= Math.abs(len - 25.4) < 0.05 && Math.abs(wid - 10.2) < 0.05 && Math.abs(edge - 1.3) < 0.05 && Math.abs(toPad - 12.7) < 0.05 && Math.abs(toPeg - 7.0) < 1 && onRight;
+  touchNotes.push(`${len.toFixed(1)}×${wid.toFixed(1)} см, от кромки ${edge.toFixed(1)}, от подушки ${toPad.toFixed(1)}, от рукояти ${toPeg.toFixed(1)}`);
+}
+expect(
+  touchOk && Math.abs(cmOf(lay.touchTop - lay.top) - 10.2) < 0.05,
+  'Валики 25,4 × 10,2 см у рукоятей, у каждого спортсмена справа: 12,7 см от угла подушки, 1,3 см от кромки, ~7 см от рукояти',
+  touchNotes[0],
+);
+// A pin: the loser's hand, wrist line to fingertips, at or below his pad's top, on the winner's side.
+let pinsOk = true;
+let pinCount = 0;
+const pinNotes = [];
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    const r = match(a.id, b.id);
+    const path = solver.boutPath(r);
+    for (const key of ['forward', 'backward']) {
+      const br = path[key];
+      if (br.slip) continue;
+      pinCount++;
+      const h = br.heights;
+      const reached = br.pinned && h.at(-1) <= 0 && h.slice(0, -1).every((v) => v > 0);
+      if (!reached) {
+        pinsOk = false;
+        pinNotes.push(`${a.id}/${b.id} ${key}: ${h.at(-1).toFixed(1)} см`);
+      }
+    }
+  }
+}
+expect(
+  pinsOk,
+  'Пин по правилу 5.3.2: срыв доводится до валика проигравшего (у него справа, на стороне победителя), пока кисть — от линии запястья до кончиков пальцев — не коснётся его верха или не уйдёт ниже',
+  pinsOk ? `${pinCount} путей, во всех парах техник` : pinNotes.join('; '),
 );
 
 // ── the humerus: what its distal third carries (armwrestling/src/data/match.js, #humerus) ──
@@ -775,7 +847,7 @@ expect(
 
 // ── the clasp: fingers wrap the other hand, thumbs lock (armwrestling/src/render/grasp.js) ──
 const { graspEachOther, interpenetration } = await import('../armwrestling/src/render/grasp.js');
-const { PAD_DISTANCE } = await import('../armwrestling/src/data/match.js');
+const { PAD_DISTANCE, PAD_LATERAL } = await import('../armwrestling/src/data/match.js');
 // Two full rigs placed the way main.js places them: mirrored, the opponent turned 180°.
 const placed = (opponent) => {
   const outer = new THREE.Group();
@@ -786,7 +858,7 @@ const placed = (opponent) => {
   mirror.add(r.root);
   if (opponent) {
     outer.rotation.y = Math.PI;
-    outer.position.set(0, 0, PAD_DISTANCE);
+    outer.position.set(PAD_LATERAL, 0, PAD_DISTANCE);
   }
   return { outer, rig: r };
 };
