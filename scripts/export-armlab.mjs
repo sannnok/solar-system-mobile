@@ -36,7 +36,7 @@ register(
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = (p) => pathToFileURL(join(root, 'armwrestling/src', p)).href;
 const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST } = await import(src('render/rig.js'));
-const { TABLE, tableLayout } = await import(src('render/stage.js'));
+const { TABLE, TOUCH_SLANT } = await import(src('render/stage.js'));
 const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
 const { MUSCLES } = await import(src('data/anatomy.js'));
 const { EXERCISES, RHYTHM, effort, phaseAt, poseAt } = await import(src('data/exercises.js'));
@@ -66,7 +66,7 @@ function table(name, cols, rows) {
 // ── parameters ──────────────────────────────────────────────────────────────
 const P = [];
 const param = (group, name, value, unit, meaning, status, source, file) => P.push([group, name, value, unit, meaning, status, source, file]);
-const WAF = 'WAF, правила, стол для борьбы стоя';
+const WAF = 'WAF, правила и чертёж стола';
 param('стол', 'tabletop width', r(TABLE.top.width * 10, 1), 'см', 'ширина столешницы, поперёк линии спортсменов', 'правило', WAF, 'render/stage.js');
 param('стол', 'tabletop depth', r(TABLE.top.depth * 10, 1), 'см', 'глубина столешницы, между спортсменами', 'правило', WAF, 'render/stage.js');
 param('стол', 'table height', r(TABLE.top.height * 10, 1), 'см', 'от пола до верха столешницы', 'правило', WAF, 'render/stage.js');
@@ -74,18 +74,14 @@ param('стол', 'tabletop thickness', r(TABLE.top.thick * 10, 1), 'см', 'т�
 param('стол', 'elbow pad size', r(TABLE.pad.size * 10, 1), 'см', 'сторона подушки под локоть', 'правило', WAF, 'render/stage.js');
 param('стол', 'elbow pad height', r(TABLE.pad.height * 10, 1), 'см', 'толщина подушки', 'правило', WAF, 'render/stage.js');
 param('стол', 'elbow pad from edge', r(TABLE.pad.edge * 10, 1), 'см', 'от края стола со стороны спортсмена до подушки', 'правило', WAF, 'render/stage.js');
-param('стол', 'elbow pad over centre line', r(TABLE.pad.overlap * 10, 1), 'см', 'на сколько подушка заходит за центральную линию — к правой руке своего спортсмена на столе для правой руки: подушки стоят по диагонали', 'правило', WAF, 'render/stage.js');
+param('стол', 'elbow pad off centre line', r(TABLE.pad.offset * 10, 1), 'см', 'центр подушки — вправо от центральной линии для своего спортсмена (на столе для правой руки): подушки стоят по диагонали, от 40 до 58 см от его левой кромки', 'правило', WAF, 'render/stage.js');
 param('стол', 'touch pad length', r(TABLE.touch.length * 10, 1), 'см', 'длина валика для пина', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad width', r(TABLE.touch.width * 10, 1), 'см', 'ширина валика', 'правило', WAF, 'render/stage.js');
 param('стол', 'touch pad height', r(TABLE.touch.height * 10, 1), 'см', 'высота валика: пин — кисть проигравшего (от линии запястья до кончиков пальцев) касается его верха или уходит ниже (правило 5.3.2)', 'правило', WAF, 'render/stage.js');
-param('стол', 'touch pad width', r(TABLE.touch.width * 10, 1), 'см', 'ширина валика', 'оценка', 'в найденных выдержках правил нет', 'render/stage.js');
-param('стол', 'touch pad from elbow pad', r(TABLE.touch.out * 10, 1), 'см', 'от угла подушки под локоть до внутреннего угла валика', 'правило', WAF, 'render/stage.js');
-param('стол', 'touch pad from side edge', r(TABLE.touch.edge * 10, 1), 'см', 'от боковой кромки до внешнего угла валика', 'правило', WAF, 'render/stage.js');
-param('стол', 'touch pad from peg', r(TABLE.touch.toPeg * 10, 1), 'см', 'от рукояти до внешнего угла валика (2¾ дюйма)', 'правило', WAF, 'render/stage.js');
-{
-  const [a, b] = tableLayout(M.PAD_DISTANCE, M.PAD_LATERAL).touch.me;
-  const slant = (Math.atan2(Math.abs(b[1] - a[1]), Math.abs(b[0] - a[0])) * 180) / Math.PI;
-  param('стол', 'touch pad slant', r(slant, 1), '°', 'наклон валика к поперечной оси стола: внутренним концом к середине', 'оценка', 'выведено из трёх расстояний правил; чертежа нет', 'render/stage.js');
-}
+param('стол', 'touch pad inner far corner', r(TABLE.touch.inner * 10, 1), 'см', 'от левой боковой кромки до внутреннего дальнего угла валика', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad outer near corner', r(TABLE.touch.outer * 10, 1), 'см', 'от левой боковой кромки до внешнего ближнего угла валика', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad from elbow pad', r(TABLE.touch.gap * 10, 1), 'см', 'от левой стороны подушки под локоть до внутренней стороны валика, на уровне дальней стороны подушки', 'правило', WAF, 'render/stage.js');
+param('стол', 'touch pad slant', r((TOUCH_SLANT * 180) / Math.PI, 1), '°', 'наклон валика к линии между спортсменами: дальним концом к боковой кромке и рукояти', 'правило', 'выведено из трёх размеров чертежа WAF', 'render/stage.js');
 param('стол', 'peg diameter', r(TABLE.peg.radius * 20, 2), 'см', 'диаметр штыря', 'правило', WAF, 'render/stage.js');
 param('стол', 'peg height', r(TABLE.peg.height * 10, 1), 'см', 'высота штыря над столешницей', 'правило', WAF, 'render/stage.js');
 param('рука', 'upper arm length', r(UPPER_LEN * 10, 1), 'см', 'от центра плеча до центра локтя', 'оценка', 'стилизованная геометрия', 'render/rig.js');

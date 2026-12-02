@@ -722,20 +722,26 @@ const { PAD_DISTANCE: PD, PAD_LATERAL: PL } = await import('../armwrestling/src/
 const lay = ST.tableLayout(PD, PL);
 const WAF = ST.TABLE;
 const cmOf = (v) => v * 10;
-// Each elbow pad crosses the centre line by ½ in to its athlete's right (mine: −x);
-// each elbow sits on its pad's inner part, ELBOW_RIGHT of the centre line.
+// The drawing, in each athlete's frame (across from his left side edge, forward from his edge):
+// elbow pads 18 cm square, 2.5 cm from the edge, from 40 to 58 cm across (centred 4 cm to his
+// right of the centre line); each elbow sits on its pad's inner part, ELBOW_RIGHT of the centre line.
 const padOff = [lay.pads[0][0] - lay.cx, lay.pads[1][0] - lay.cx].map(cmOf);
 const backs = [cmOf(lay.pads[0][1] - WAF.pad.size / 2 - lay.near), cmOf(lay.far - lay.pads[1][1] - WAF.pad.size / 2)];
 const over = match('hook', 'top');
 // The lock closes its last rounding gap by moving the opponent a fraction of a millimetre.
 const onPad = (x, pad) => Math.abs(x - pad[0]) < WAF.pad.size / 2;
 const elbowsOn = onPad(0, lay.pads[0]) && onPad(over.offset.x, lay.pads[1]) && Math.abs(over.offset.x - PL) < 0.01;
+// Across from my left side edge (world +x is my left): my pad's sides.
+const fromMyLeft = (x) => cmOf(lay.cx + WAF.top.width / 2 - x);
+const mySides = [fromMyLeft(lay.pads[0][0] + WAF.pad.size / 2), fromMyLeft(lay.pads[0][0] - WAF.pad.size / 2)];
 expect(
-  Math.abs(padOff[0] + 7.6) < 0.05 && Math.abs(padOff[1] - 7.6) < 0.05 && backs.every((b) => Math.abs(b - 5.1) < 0.05) && elbowsOn,
-  'Подушки под локоть по диагонали: каждая заходит за центральную линию на 1,3 см вправо от своего спортсмена, в 5,1 см от его края; локти на их внутренней части',
+  Math.abs(cmOf(WAF.top.width) - 90) < 0.01 && Math.abs(cmOf(WAF.top.depth) - 66) < 0.01 && Math.abs(cmOf(WAF.pad.size) - 18) < 0.01 &&
+    Math.abs(padOff[0] + 4) < 0.01 && Math.abs(padOff[1] - 4) < 0.01 && Math.abs(mySides[0] - 40) < 0.01 && Math.abs(mySides[1] - 58) < 0.01 &&
+    backs.every((b) => Math.abs(b - 2.5) < 0.01) && elbowsOn,
+  'Стол 90 × 66 см; подушки под локоть 18 × 18 по диагонали: от 40 до 58 см от левой кромки своего спортсмена, в 2,5 см от его края; локти на их внутренней части',
   `центры подушек ${padOff.map((v) => v.toFixed(1)).join(' и ')} см от центральной линии; локти ${cmOf(PL / 2).toFixed(1)} см вправо от неё`,
 );
-// The touch pads: 10 × 4 in, each on its athlete's left between his elbow pad and his peg, on his half.
+// The touch pads: 30 × 5 × 10 cm, each on its athlete's left, slanted; the drawing's three distances.
 let touchOk = true;
 const touchNotes = [];
 for (const side of ['me', 'opp']) {
@@ -744,19 +750,24 @@ for (const side of ['me', 'opp']) {
   const wid = cmOf(Math.hypot(d[0] - a[0], d[1] - a[1]));
   const leftSign = side === 'me' ? 1 : -1; // my left is +x
   const forwardSign = side === 'me' ? 1 : -1;
+  const edgeX = lay.cx + (leftSign * WAF.top.width) / 2; // his left side edge
+  const across = (p) => cmOf(leftSign * (edgeX - p[0])); // from his left side edge
+  const fwd = (p) => cmOf(side === 'me' ? p[1] - lay.near : lay.far - p[1]); // from his edge
   const pad = lay.pads[side === 'me' ? 0 : 1];
-  const inside = [pad[0] + (leftSign * WAF.pad.size) / 2, pad[1] + (forwardSign * WAF.pad.size) / 2];
-  const toPad = cmOf(Math.hypot(a[0] - inside[0], a[1] - inside[1]));
-  const pegX = lay.cx + leftSign * (WAF.top.width / 2 - WAF.peg.inset);
-  const toPeg = cmOf(Math.hypot(b[0] - pegX, b[1] - lay.centre));
+  const padLeft = across([pad[0] + (leftSign * WAF.pad.size) / 2, 0]);
+  const padFar = fwd([0, pad[1] + (forwardSign * WAF.pad.size) / 2]);
+  // The inner side (a → b) where it is level with the elbow pad's far side.
+  const t = (padFar - fwd(a)) / (fwd(b) - fwd(a));
+  const gap = padLeft - (across(a) + t * (across(b) - across(a)));
+  const slant = (Math.atan2(Math.abs(across(b) - across(a)), Math.abs(fwd(b) - fwd(a))) * 180) / Math.PI;
   const onLeft = [a, b, c, d].every((p) => leftSign * (p[0] - lay.cx) > 0);
-  const ownHalf = [a, b, c, d].every((p) => forwardSign * (lay.centre - p[1]) > 0);
-  touchOk &&= Math.abs(len - 25.4) < 0.05 && Math.abs(wid - 10.2) < 0.05 && Math.abs(toPad - 12.7) < 0.05 && Math.abs(toPeg - 7.0) < 0.05 && onLeft && ownHalf;
-  touchNotes.push(`${len.toFixed(1)}×${wid.toFixed(1)} см, от угла подушки ${toPad.toFixed(1)}, от рукояти ${toPeg.toFixed(1)}`);
+  const square = Math.abs((b[0] - a[0]) * (d[0] - a[0]) + (b[1] - a[1]) * (d[1] - a[1])) < 1e-9;
+  touchOk &&= Math.abs(len - 30) < 0.01 && Math.abs(wid - 5) < 0.01 && square && Math.abs(across(a) - 14) < 0.01 && Math.abs(across(c) - 24) < 0.01 && Math.abs(gap - 17) < 0.01 && onLeft && slant > 20 && slant < 40 && fwd(a) > fwd(b);
+  touchNotes.push(`${len.toFixed(0)}×${wid.toFixed(0)} см под ${slant.toFixed(1)}°: углы в ${across(a).toFixed(1)} и ${across(c).toFixed(1)} см от кромки, ${gap.toFixed(1)} см от подушки`);
 }
 expect(
-  touchOk && Math.abs(cmOf(lay.touchTop - lay.top) - 10.2) < 0.05,
-  'Валики 25,4 × 10,2 см: у каждого спортсмена слева, между его подушкой и рукоятью, на его половине — 12,7 см от угла подушки, 7 см от рукояти',
+  touchOk && Math.abs(cmOf(lay.touchTop - lay.top) - 10) < 0.01,
+  'Валики 30 × 5 × 10 см у каждого спортсмена слева, под углом — дальним концом к кромке и рукояти: по чертежу 14 и 24 см от боковой кромки, 17 см от подушки под локоть',
   touchNotes[0],
 );
 // A pin: the loser's hand, wrist line to fingertips, at or below the winner's pad's top.
@@ -782,7 +793,7 @@ for (const a of TECHNIQUES) {
 }
 expect(
   pinsOk,
-  'Пин по правилам 5.3.2 и 5.2.8: срыв доводится до валика победителя (у него слева, на его половине), пока кисть проигравшего — от линии запястья до кончиков пальцев — не коснётся его верха или не уйдёт ниже',
+  'Пин по правилам 5.3.2 и 5.2.8: срыв доводится до валика победителя (у него слева), пока кисть проигравшего — от линии запястья до кончиков пальцев — не коснётся его верха или не уйдёт ниже',
   pinsOk ? `${pinCount} путей, во всех парах техник` : pinNotes.join('; '),
 );
 

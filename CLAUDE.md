@@ -148,23 +148,26 @@ UI text is in Russian, and so is the conversation with the user.
   end exactly where the slide would). OrbitControls caps the distance at 26;
   the match aims 1.0 + 2.35 dm below the grip so both elbows clear the sheet
   in every state (check the elbow joints' screen y, not the labels).
-- The table is world-space and built to WAF (`render/stage.js`): the elbow pad's
-  top is y = 0.14, the tabletop y = −0.37, the floor ~ −10.5. Cable posts stand
-  on the tabletop or, past its edge, on the floor.
-  - Elbow pads are diagonal: each crosses the centre line by ½ in to its
-    athlete's right (right-arm table), 2 in from his edge. The rules fix the
-    pads, not the elbow on them: each elbow sits `ELBOW_RIGHT` = 2 cm right of
-    the centre line on its pad's inner part, so `PAD_LATERAL` = 4 cm (the
-    opponent's elbow to my left, +x: my right is −x in the mirrored world).
-    Centred on the pads (15 cm apart) the forearms lean in, the wrists bend
-    back ~1° a cm and a hook loses its cup — the user saw "a top-like hook".
+- The table is world-space and built to the WAF drawing (`render/stage.js`; the
+  user sent it): the elbow pad's top is y = 0.14, the tabletop y = −0.36, the
+  floor ~ −10.6. Cable posts stand on the tabletop or, past its edge, on the floor.
+  - Measurements in each athlete's frame: across from his LEFT side edge,
+    forward from his edge. Table 90 × 66 × 102 cm; pegs Ø3 × 15 mid short edges.
+  - Elbow pads 18 × 18 × 5, 2.5 cm from the edge, 40..58 cm across: centred
+    4 cm to his right of the centre line, so diagonal (8 cm apart). The rules
+    fix the pads, not the elbow on them: each elbow sits `ELBOW_RIGHT` = 2 cm
+    right of the centre line on its pad's inner part, so `PAD_LATERAL` = 4 cm
+    (the opponent's elbow to my left, +x: my right is −x in the mirrored
+    world). Elbows further apart lean the forearms in and bend the wrists back
+    ~1° a cm: at the pad centres hook/top +11%, cup 5° (vs +10%, 9°); 15 cm
+    apart a hook loses its cup — the user once saw "a top-like hook".
     `tableLayout(padDistance, lateral)`; the centre line is at `cx = lateral/2`.
-  - Touch pads (10 × 4 in) sit on each athlete's LEFT, between his elbow pad
-    and his peg, on his half: he pins the opponent there, drawing the beaten
-    hand across (rules measure them from the elbow pad's left side on a
-    right-arm table): inner corner 5 in from the pad's inside corner, outer
-    corner 2¾ in from the peg; slant and the 4 in width are derived — the WAF
-    site and PDFs are blocked here, only search excerpts.
+  - Touch pads 30 × 5 × 10 on each athlete's LEFT, slanted (`TOUCH_SLANT`
+    28.7° from the line between the athletes): far end out towards the side
+    edge and peg, near end in towards the elbow pad. Drawing: inner far corner
+    14 cm and outer near corner 24 cm from the left edge; the inner side 17 cm
+    left of the elbow pad level with its far side. He pins the opponent there,
+    drawing the beaten hand across; the pin target is the pad's middle.
   - Pin (WAF 5.3.2): any part of the loser's hand from the natural wrist line
     to the fingertips touches or goes below the pad's top; only on the winner's
     side (5.2.8).
