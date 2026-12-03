@@ -38,9 +38,14 @@ UI text is in Russian, and so is the conversation with the user.
 - No build step: ES modules, an import map, and three.js r180 vendored in `vendor/three`.
 - `render/rig.js` is authored mirrored. Its parent group has `scale.x = -1`, which
   makes it a right arm. Muscles and overlays are computed in world space.
-  - Chain: root → `body` (the shoulder centre; translates only) → `torso` (leans
-    about the hips, for looks and 'T' muscle points) and `upper` (shoulder:
-    `sflex` raises the elbow, `hadd` carries it medially, then `ir`).
+  - Chain: root → `body` (the shoulder centre; carried by the trunk) → `torso`
+    (turns with the trunk and leans about the hips, for looks and 'T' muscle
+    points) and `upper` (shoulder: `sflex` raises the elbow, `hadd` carries it
+    medially, then `ir`).
+  - The trunk turns about the hips (`HIP`): `turn` (chest to his left, about
+    the vertical), `bend` (to his left), `lean` (forward), radians, absent = 0;
+    with all three absent the rig is bit-identical to before. `bx/by/bz` and
+    the shoulder angles are in the chest's frame, so a turn carries them.
   - The elbow is pinned on its pad: without `bx/by/bz` (metres) in the pose,
     the body goes wherever keeps the elbow there. Statics needs them spelled
     out (`withBody`), so a shoulder turn with the body held moves the elbow.

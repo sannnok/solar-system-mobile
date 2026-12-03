@@ -392,6 +392,73 @@ expect(worstSplit < 0.02, 'Доля намерений в направлении
 
 
 
+// ── the trunk turns about the hips (render/rig.js, trunk(): turn, bend, lean) ──
+// Absent, the rig is exactly what it was. Each one turns the shoulder, the arm and the chest as
+// one piece about the hips, in the athlete's own terms for either athlete, and with the elbow
+// pinned it leaves the elbow on the pad.
+console.log('\nКорпус: повороты вокруг таза');
+const { HIP, SHOULDER: SHOULDER_REST, CHEST_CENTRE } = await import('../armwrestling/src/render/rig.js');
+const TRUNK_TURNS = ['turn', 'bend', 'lean'];
+const turnLock = versus('hook', 'top');
+let zeroSame = true;
+let worstRigid = 0;
+let worstUnit = 0;
+let worstPin = 0;
+const sense = {};
+for (const side of ['me', 'opp']) {
+  const rig = solver[side].rig;
+  const pose = rig.withBody(turnLock.poses[`${side}Rad`]);
+  const pts = () => [rig.body, rig.forearm, rig.hand].map((o) => o.getWorldPosition(new THREE.Vector3())).concat(rig.torso.localToWorld(CHEST_CENTRE.clone()));
+  rig.update(pose);
+  const at = pts();
+  const hip = rig.root.localToWorld(SHOULDER_REST.clone().add(HIP));
+  rig.update({ ...pose, turn: 0, bend: 0, lean: 0 });
+  if (!pts().every((p, i) => p.equals(at[i]))) zeroSame = false;
+  // The athlete's forward and left in the world: I face +z with my left at +x, he faces −z.
+  const fwd = new THREE.Vector3(0, 0, side === 'me' ? 1 : -1);
+  const left = new THREE.Vector3(side === 'me' ? 1 : -1, 0, 0);
+  const eps = 1e-4;
+  const still = { ...pose, turn: 0, bend: 0, lean: 0 };
+  for (const q of TRUNK_TURNS) {
+    // A rigid turn about the hips: every point moves as ω × (P − hip), ω read off the hand's rotation.
+    const w = omegaOf(rig, still, q, eps);
+    rig.update({ ...still, [q]: eps });
+    const plus = pts();
+    rig.update({ ...still, [q]: -eps });
+    const v = pts().map((p, i) => plus[i].clone().sub(p).divideScalar(2 * eps));
+    at.forEach((p, i) => (worstRigid = Math.max(worstRigid, v[i].clone().sub(w.clone().cross(p.clone().sub(hip))).length())));
+    worstUnit = Math.max(worstUnit, Math.abs(w.length() - 1));
+    sense[`${side}.${q}`] = { fwd: v[0].dot(fwd), left: v[0].dot(left), up: v[0].y };
+  }
+  // The elbow pinned: a turn of the trunk keeps it on the pad, and spelling the body out changes nothing.
+  const pin = { ...turnLock.poses[`${side}Rad`], turn: 0.2, bend: -0.1, lean: 0.15 };
+  rig.update(pin);
+  const pinned = pts();
+  rig.update(rig.withBody(pin));
+  pts().forEach((p, i) => (worstPin = Math.max(worstPin, p.distanceTo(pinned[i]))));
+  worstPin = Math.max(worstPin, pinned[1].distanceTo(at[1]));
+}
+expect(zeroSame, 'Повороты корпуса по умолчанию нулевые: без них риг прежний до последнего знака');
+expect(
+  worstRigid < 1e-6 && worstUnit < 1e-6,
+  'Повороты корпуса поворачивают плечо, руку и грудь как одно целое вокруг таза',
+  `отклонение ${worstRigid.toExponential(1)} дм на радиан`,
+);
+const senseOk = ['me', 'opp'].every((s) => {
+  const t = sense[`${s}.turn`];
+  const b = sense[`${s}.bend`];
+  const l = sense[`${s}.lean`];
+  return t.fwd > 0.5 && t.left > 0.5 && b.left > 3 && l.fwd > 3 && l.up < -0.5;
+});
+expect(
+  senseOk,
+  'Каждому своё «влево» и «вперёд»: скрутка влево ведёт правое плечо вперёд и влево, наклон влево — влево, наклон вперёд — вперёд и вниз',
+  ['turn', 'bend', 'lean'].map((q) => `${q}: вперёд ${sense[`me.${q}`].fwd.toFixed(1)}, влево ${sense[`me.${q}`].left.toFixed(1)}, вверх ${sense[`me.${q}`].up.toFixed(1)} дм/рад`).join('; '),
+);
+expect(worstPin < 1e-9, 'Локоть на подушке: поворот корпуса его не сдвигает, а явный корпус (withBody) ставит руку туда же', `до ${worstPin.toExponential(1)} дм`);
+
+
+
 // ── anthropometry: each athlete's lengths set the levers (render/rig.js, setSize) ──
 console.log('\nРазмеры руки');
 const { BASE_SIZE } = await import('../armwrestling/src/render/rig.js');

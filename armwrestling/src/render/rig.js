@@ -13,14 +13,17 @@
  * in the unmirrored "rig space" and reads as a right arm with +x to the right.
  *
  * Frames, all relative to `root`:
- *   body     the shoulder centre as the trunk carries it. It only translates:
- *            the elbow stays on its pad, so when the humerus swings the
- *            shoulder (and the body behind it) moves instead. Unless a pose
- *            says where the body is (bx, by, bz, metres from rest), it goes
+ *   body     the shoulder centre as the trunk carries it. The trunk turns
+ *            it about the hips (turn, bend, lean: see trunk()), so the
+ *            shoulder's angles are the humerus's against the chest. The elbow
+ *            stays on its pad, so when the humerus swings the shoulder (and
+ *            the body behind it) moves instead. Unless a pose says where the
+ *            body holds the shoulder (bx, by, bz: metres from rest, in the
+ *            chest's frame, so a turn of the trunk carries them), it goes
  *            wherever keeps the elbow on the pad.
- *   torso    the chest, neck and head, hung from the shoulder and leaned
- *            about the hips so the hips stay put when the shoulder moves.
- *            Muscle points in the 'T' frame live here.
+ *   torso    the chest, neck and head, hung from the shoulder, turned with
+ *            the trunk and leaned about the hips so the hips stay put when
+ *            the shoulder moves. Muscle points in the 'T' frame live here.
  *   upper    shoulder centre. +Y runs to the elbow, +Z is anterior (the side
  *            the forearm folds onto), +X is medial. Internal rotation of the
  *            shoulder is a turn about +Y — with the elbow on the pad, that is
@@ -88,8 +91,8 @@ export const HANDLE = {
 
 /** Torso-relative points ('T' frame) are offsets from the shoulder centre. */
 export const CHEST_CENTRE = v3(-1.5, -0.8, -0.7);
-/** The hips, from the shoulder: the trunk leans about them when the shoulder moves. */
-const HIP = v3(-1.3, -4.6, -1.5);
+/** The hips, from the shoulder: the trunk turns about them, and leans about them when the shoulder moves. */
+export const HIP = v3(-1.3, -4.6, -1.5);
 
 const AX = v3(1, 0, 0);
 const AY = v3(0, 1, 0);
@@ -134,6 +137,9 @@ const _v = new THREE.Vector3();
 const _hv = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _c = new THREE.Vector3();
+const _qt = new THREE.Quaternion();
+const _qb = new THREE.Quaternion();
+const _b = new THREE.Vector3();
 const _w = { c: new THREE.Vector3(), axis: new THREE.Vector3(), e1: new THREE.Vector3(), e2: new THREE.Vector3(), t: new THREE.Vector3(), a: new THREE.Vector3(), b: new THREE.Vector3() };
 
 /** The humerus's orientation in the body frame: swung by flexion and horizontal adduction, turned about its own axis. */
@@ -145,14 +151,41 @@ function humerus(p, target) {
     .multiply(_q.setFromAxisAngle(AY, p.ir ?? 0));
 }
 
+/** Does a pose turn the trunk at all? Without it the rig is exactly what it was before the trunk could turn. */
+const turned = (p) => Boolean(p.turn || p.bend || p.lean);
+
 /**
- * Where the body holds the shoulder, metres from rest (rig space), for a pose
- * whose elbow stays on the pad. Statics needs it spelled out: then a turn of
- * the shoulder with the body held moves the elbow, and the pad can push back.
+ * The trunk's own turn about the hips, radians (absent = 0), in the
+ * athlete's terms:
+ *   turn  the chest turns to his left, towards his touch pad (about the vertical);
+ *   bend  he leans to his left (about the forward axis);
+ *   lean  he leans forward, over the table (about the left–right axis).
+ * The axes are the pelvis's, all through HIP: lean first, then bend, then
+ * turn. Rig space reads as the athlete (+x his right, +z forward), so a turn
+ * to the left takes forward towards −x, a bend to the left takes up towards
+ * −x, and a lean forward takes up towards +z.
+ */
+function trunk(p, target) {
+  return target
+    .setFromAxisAngle(AY, -(p.turn ?? 0))
+    .multiply(_qt.setFromAxisAngle(AZ, p.bend ?? 0))
+    .multiply(_qt.setFromAxisAngle(AX, p.lean ?? 0));
+}
+
+/**
+ * Where the body holds the shoulder, metres from rest (rig space, in the
+ * chest's frame), for a pose whose elbow stays on the pad. Statics needs it
+ * spelled out: then a turn of the shoulder with the body held moves the
+ * elbow, and the pad can push back.
  */
 export function bodyOffset(pose, upperLen = UPPER_LEN) {
   const hv = _hv.set(0, upperLen, 0).applyQuaternion(humerus(pose, _qh));
-  return { bx: (ELBOW.x - hv.x - SHOULDER.x) / 10, by: (ELBOW.y - hv.y - SHOULDER.y) / 10, bz: (ELBOW.z - hv.z - SHOULDER.z) / 10 };
+  if (!turned(pose)) return { bx: (ELBOW.x - hv.x - SHOULDER.x) / 10, by: (ELBOW.y - hv.y - SHOULDER.y) / 10, bz: (ELBOW.z - hv.z - SHOULDER.z) / 10 };
+  // The shoulder sits at SHOULDER + HIP + R·(10·b − HIP) (Rig.update); the pin puts it at ELBOW − R·hv.
+  const R = trunk(pose, _qb);
+  hv.applyQuaternion(R);
+  const b = _b.copy(ELBOW).sub(hv).sub(SHOULDER).sub(HIP).applyQuaternion(R.invert()).add(HIP);
+  return { bx: b.x / 10, by: b.y / 10, bz: b.z / 10 };
 }
 
 /** A pose with the shoulder's swing and the body spelled out (see bodyOffset), unless they already are. */
@@ -292,11 +325,22 @@ export class Rig {
   update(p) {
     this.pose = p;
     humerus(p, this.upper.quaternion);
-    if (p.bx === undefined) this.body.position.copy(ELBOW).sub(_hv.set(0, this.upperLen, 0).applyQuaternion(this.upper.quaternion));
-    else this.body.position.set(SHOULDER.x + 10 * p.bx, SHOULDER.y + 10 * p.by, SHOULDER.z + 10 * p.bz);
-    // The trunk leans about the hips to carry the shoulder there.
-    _c.copy(this.body.position).sub(SHOULDER);
-    this.torso.quaternion.setFromUnitVectors(_a.copy(HIP).normalize(), _c.negate().add(HIP).normalize());
+    if (!turned(p)) {
+      this.body.quaternion.identity();
+      if (p.bx === undefined) this.body.position.copy(ELBOW).sub(_hv.set(0, this.upperLen, 0).applyQuaternion(this.upper.quaternion));
+      else this.body.position.set(SHOULDER.x + 10 * p.bx, SHOULDER.y + 10 * p.by, SHOULDER.z + 10 * p.bz);
+      // The trunk leans about the hips to carry the shoulder there.
+      _c.copy(this.body.position).sub(SHOULDER);
+      this.torso.quaternion.setFromUnitVectors(_a.copy(HIP).normalize(), _c.negate().add(HIP).normalize());
+    } else {
+      // The trunk turns the shoulder's frame about the hips; the humerus hangs from it.
+      const R = trunk(p, this.body.quaternion);
+      if (p.bx === undefined) this.body.position.copy(ELBOW).sub(_hv.set(0, this.upperLen, 0).applyQuaternion(this.upper.quaternion).applyQuaternion(R));
+      else this.body.position.copy(_c.set(10 * p.bx, 10 * p.by, 10 * p.bz).sub(HIP).applyQuaternion(R)).add(HIP).add(SHOULDER);
+      // The chest turns with it and leans, in its own frame, so the hips stay put.
+      _c.copy(SHOULDER).add(HIP).sub(this.body.position).applyQuaternion(_qt.copy(R).invert());
+      this.torso.quaternion.setFromUnitVectors(_a.copy(HIP).normalize(), _c.normalize());
+    }
     this.forearm.quaternion.setFromAxisAngle(AX, p.elbow).multiply(qForeRel);
 
     // Rotate about the axis through the radial head: T(P)·R·T(−P).
