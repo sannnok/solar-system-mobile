@@ -116,7 +116,12 @@ UI text is in Russian, and so is the conversation with the user.
     keyframe (`perUnit`: signed loads per unit of W, pad shared as solve
     shares it); |x| ≤ 1 is the break, 1..2 the pin (`#pinFrames`: the grip
     driven to the middle of the winner's touch pad until the loser's
-    `#handLow` reaches its top; `heights` per keyframe). The pin is kinematics (BOUT.pin = 0.4 s):
+    `#handLow` reaches its top; `heights` per keyframe). In both, the
+    shoulders are held near where they were (`TRUNK`, 1 per dm, against a
+    radian × stiffness): the elbow is pinned, so the trunk otherwise moves for
+    free and the solver swung the arm about the elbow, hand to the pad and
+    shoulder 12–13 cm the other way (the user saw it). A trunk that gives way
+    is dragged instead (GOAL). The pin is kinematics (BOUT.pin = 0.4 s):
     with the pin's own statics nearly every bout stalls after the break,
     because the winner's body over the hands is not solved — stage 2.
   - Each link holds max × activation (tone 0.1, reaction, rise) × fatigue (Ma
@@ -211,9 +216,11 @@ UI text is in Russian, and so is the conversation with the user.
   lifting together reach 83% of the box of the two maxima. Robust to priors and
   grouping (0–6 points); the pose part lacks force–length. A hypothesis for a
   dynamometer at an angle, not a correction to the action model.
-- Bouts (export `bouts`, 192): 64% end in a pin, 36% stall, mostly at the
-  riser, the cup and the forearm's rotation; breaks take 0.3–6.7 s (median
-  0.7). A yielding athlete gains leverage along the break path, so the margin
+- Bouts (export `bouts`, 192): 53% end in a pin, 46% stall, mostly at the
+  riser, then the cup, shoulder IR and forearm rotation; breaks take 0.3–5.5 s
+  (median 0.5). With the trunk free in the break (before `TRUNK`) it was 64%:
+  that rested on the shoulder swinging against the hand. TRUNK 1 → 53%, 3 →
+  55%, 0.3 → 65% (and the swing is back, 12 cm). A yielding athlete gains leverage along the break path, so the margin
   rises then falls: hook vs hook with a quicker start takes ~39° of the wrist
   and stands; hook vs top at equal maxima takes ~12° of the riser and stands;
   side vs side with a quicker start pins. Hypotheses for video.

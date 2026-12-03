@@ -285,6 +285,14 @@ const GAP = 10; // weight of a decimetre of gap against a radian of departure
 const FACE = 6; // weight of the palms not facing each other
 const TURN = 8; // weight of a radian off the set rotation of the lock
 const GOAL = 3; // weight of a decimetre between the lock and where the winner drives it
+/**
+ * Weight of a decimetre of shoulder travel in a break or a pin. The elbow is
+ * pinned on its pad, so the trunk carrying the shoulder would otherwise move
+ * for free, and the solver would swing the whole arm about the elbow with the
+ * shoulder (cheap horizontal adduction): the hand going one way and the trunk
+ * the other. Held like this, the trunk moves only as far as the arm needs it.
+ */
+const TRUNK = 1;
 const PALM = new THREE.Vector3(-1, 0, 0); // hand-local, out of the palm
 const ALONG = new THREE.Vector3(0, 1, 0); // hand-local, wrist to fingers
 
@@ -378,15 +386,16 @@ export class MatchSolver {
    * `free` lists the [pose, key] pairs that may move; each is pulled back
    * towards `target` (same pose shape) with its technique's stiffness.
    */
-  #lock(poseMe, poseOpp, atMe, atOpp, free, target, { face = true, rotation = null, goal = null, shoulder = null, stiff = () => 1, hold = GAP } = {}) {
+  #lock(poseMe, poseOpp, atMe, atOpp, free, target, { face = true, rotation = null, goal = null, shoulders = [], stiff = () => 1, hold = GAP } = {}) {
     const residual = (x) => {
       free.forEach(([p, k], i) => (p[k] = x[i]));
       const out = [];
-      if (shoulder) {
-        // The trunk gives way: this athlete's shoulder is carried to `shoulder.at`.
-        shoulder.side.rig.update(shoulder.side === this.me ? poseMe : poseOpp);
-        const off = shoulder.side.rig.body.getWorldPosition(new THREE.Vector3()).sub(shoulder.at);
-        out.push(off.x * GOAL, off.y * GOAL, off.z * GOAL);
+      // Shoulders carried to `at`: a trunk that gives way is dragged there
+      // (GOAL); one that holds is kept near where it was (TRUNK).
+      for (const { side, at, weight } of shoulders) {
+        side.rig.update(side === this.me ? poseMe : poseOpp);
+        const off = side.rig.body.getWorldPosition(new THREE.Vector3()).sub(at);
+        out.push(off.x * weight, off.y * weight, off.z * weight);
       }
       const a = this.#point(this.me, poseMe, atMe);
       const nMe = this.#palm(this.me);
@@ -787,8 +796,7 @@ export class MatchSolver {
       ([p, k]) => !(p === pinned[0] && k === pinned[1]),
     );
     const side = this[loser];
-    side.rig.update(start[loser]);
-    const shoulderAt = side.rig.body.getWorldPosition(new THREE.Vector3());
+    const held = this.#shoulders(start);
     const along = new THREE.Vector3(q === 'bx' ? 1 : 0, q === 'by' ? 1 : 0, q === 'bz' ? 1 : 0).transformDirection(side.rig.root.matrixWorld);
     for (let i = 0; i < count; i++) {
       const t = i / (count - 1);
@@ -797,13 +805,27 @@ export class MatchSolver {
         // The lock keeps its turn unless the rotation itself is what gives way.
         rotation: q === 'pron' ? null : turn,
         goal: result.dock.clone().addScaledVector(drive, DRIVE * t),
-        shoulder: body ? { side, at: shoulderAt.clone().addScaledVector(along, dir * YIELD_BODY * t) } : null,
+        // Both trunks hold, unless it is the loser's trunk that gives: then his shoulder is dragged.
+        shoulders: [
+          { side: this[winner], at: held[winner], weight: TRUNK },
+          body ? { side, at: held[loser].clone().addScaledVector(along, dir * YIELD_BODY * t), weight: GOAL } : { side, at: held[loser], weight: TRUNK },
+        ],
         stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
         hold: 4 * GAP, // the hands stay locked; the drive goes only as far as they can
       });
       frames.push({ me: { ...poses.me }, opp: { ...poses.opp } });
     }
     return { loser, link, frames };
+  }
+
+  /** Where each athlete's shoulder is in these poses, world. */
+  #shoulders(poses) {
+    const at = {};
+    for (const key of ['me', 'opp']) {
+      this[key].rig.update(poses[key]);
+      at[key] = this[key].rig.body.getWorldPosition(new THREE.Vector3());
+    }
+    return at;
   }
 
   /** How low the hand of `side` reaches now, world y (dm): the lowest of HAND_POINTS. */
@@ -839,6 +861,8 @@ export class MatchSolver {
     this.opp.rig.update(poses.opp);
     const grip = this.#point(this.me, poses.me, result.at.me);
     const free = [...ARM.map((k) => [poses.me, k]), ...ARM.map((k) => [poses.opp, k])];
+    const held = this.#shoulders(start);
+    const shoulders = ['me', 'opp'].map((key) => ({ side: this[key], at: held[key], weight: TRUNK }));
     const frames = [];
     for (let i = 1; i <= count + 8; i++) {
       const t = i / count; // past 1 the grip is aimed below the pad's top
@@ -846,6 +870,7 @@ export class MatchSolver {
       if (t > 1) goal.y = pad.y + PIN_ABOVE * (2 - t);
       this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses.me ? start.me : start.opp), {
         goal,
+        shoulders,
         stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
         hold: 4 * GAP,
       });

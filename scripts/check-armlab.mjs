@@ -644,22 +644,33 @@ for (const t of TECHNIQUES) {
   twinMove = Math.max(twinMove, ...bout.trace.map((e) => Math.abs(e.x)));
 }
 let boutMirror = 0;
+let keyMirror = 0;
+let timeMirror = 0;
 for (const [a, b] of [['hook', 'top'], ['side', 'press'], ['hook', 'side']]) {
   // The two breaks are solved apart (Levenberg–Marquardt per keyframe), so they
-  // mirror each other only to the solver's tolerance: keyframes within ~1°.
-  // Compared on the break: the drawn pin is fast, so one step's difference in when it
-  // starts is several per cent of its path; the break times must agree to two steps.
-  const ab = boutOf(a, b).bout;
-  const ba = boutOf(b, a).bout;
-  const n = Math.min(ab.trace.length, ba.trace.length);
-  for (let i = 0; i < n; i++) if (!ab.trace[i].pin && !ba.trace[i].pin) boutMirror = Math.max(boutMirror, Math.abs(ab.trace[i].x + ba.trace[i].x));
-  if ((ab.winner ?? 'none') !== ({ me: 'opp', opp: 'me' }[ba.winner] ?? 'none')) boutMirror = Infinity;
-  if (ab.breakTime !== null && Math.abs(ab.breakTime - ba.breakTime) > 2.5 * BT.BOUT.dt) boutMirror = Infinity;
+  // mirror each other only to the solver's tolerance: keyframes within ~0.1°.
+  // Near a stall the lock creeps on what is left of the margin, and those
+  // small differences change how fast it creeps: the traces and the break
+  // times then agree to a few per cent. Compared on the break: the drawn pin
+  // is fast, so one step's difference in when it starts is several per cent.
+  const ab = boutOf(a, b);
+  const ba = boutOf(b, a);
+  const fw = ab.path.forward;
+  const bw = ba.path.backward;
+  for (let i = 0; i < Math.min(fw.breakFrames, bw.breakFrames); i++) {
+    for (const k of Object.keys(fw.frames[i].me)) {
+      keyMirror = Math.max(keyMirror, Math.abs(fw.frames[i].me[k] - bw.frames[i].opp[k]), Math.abs(fw.frames[i].opp[k] - bw.frames[i].me[k]));
+    }
+  }
+  const n = Math.min(ab.bout.trace.length, ba.bout.trace.length);
+  for (let i = 0; i < n; i++) if (!ab.bout.trace[i].pin && !ba.bout.trace[i].pin) boutMirror = Math.max(boutMirror, Math.abs(ab.bout.trace[i].x + ba.bout.trace[i].x));
+  if ((ab.bout.winner ?? 'none') !== ({ me: 'opp', opp: 'me' }[ba.bout.winner] ?? 'none')) boutMirror = Infinity;
+  if (ab.bout.breakTime !== null) timeMirror = Math.max(timeMirror, Math.abs(ab.bout.breakTime - ba.bout.breakTime) / Math.max(ab.bout.breakTime, 2.5 * BT.BOUT.dt / 0.03));
 }
 expect(
-  twinMove < 1e-9 && boutMirror < 0.01,
+  twinMove < 1e-9 && keyMirror < 0.5 * DEG && boutMirror < 0.03 && timeMirror < 0.03,
   'Одинаковые спортсмены не сдвигают замок; обмен сторонами зеркалит схватку',
-  `сдвиг близнецов ${twinMove.toExponential(1)}; зеркало — до ${(boutMirror * 100).toFixed(2)}% пути (точность решателя срыва)`,
+  `сдвиг близнецов ${twinMove.toExponential(1)}; ключевые кадры срыва до ${(keyMirror / DEG).toFixed(2)}°, путь замка до ${(boutMirror * 100).toFixed(1)}%, время срыва до ${(timeMirror * 100).toFixed(1)}% (точность решателя срыва; у стопа замок ползёт, и она сказывается сильнее)`,
 );
 
 // While the lock moves, both are at their limit: it moves at the speed where their limits meet.
@@ -774,6 +785,9 @@ expect(
 let pinsOk = true;
 let pinCount = 0;
 const pinNotes = [];
+// The trunk in the break and the pin: the winner's shoulder may not swing against his hand.
+let against = 0;
+let againstAt = '';
 for (const a of TECHNIQUES) {
   for (const b of TECHNIQUES) {
     const r = match(a.id, b.id);
@@ -781,6 +795,22 @@ for (const a of TECHNIQUES) {
     for (const key of ['forward', 'backward']) {
       const br = path[key];
       if (br.slip) continue;
+      const winner = br.loser === 'me' ? 'opp' : 'me';
+      const rig = solver[winner].rig;
+      const posed = (f) => {
+        solver.opp.outer.position.copy(r.offset);
+        solver.opp.outer.updateMatrixWorld(true);
+        rig.update(f[winner]);
+        return [rig.body.getWorldPosition(new THREE.Vector3()).x, rig.hand.getWorldPosition(new THREE.Vector3()).x];
+      };
+      const [sh0, hand0] = posed(br.frames[0]);
+      for (const f of br.frames) {
+        const [sh, hand] = posed(f);
+        if (Math.abs(hand - hand0) > 0.05 && Math.sign(sh - sh0) !== Math.sign(hand - hand0) && Math.abs(sh - sh0) > against) {
+          against = Math.abs(sh - sh0);
+          againstAt = `${a.id}/${b.id}`;
+        }
+      }
       pinCount++;
       const h = br.heights;
       const reached = br.pinned && h.at(-1) <= 0 && h.slice(0, -1).every((v) => v > 0);
@@ -795,6 +825,12 @@ expect(
   pinsOk,
   'Пин по правилам 5.3.2 и 5.2.8: срыв доводится до валика победителя (у него слева), пока кисть проигравшего — от линии запястья до кончиков пальцев — не коснётся его верха или не уйдёт ниже',
   pinsOk ? `${pinCount} путей, во всех парах техник` : pinNotes.join('; '),
+);
+
+expect(
+  against < 0.5,
+  'В срыве и дожиме корпус победителя не уходит против его кисти: локоть стоит на подушке, и без опоры корпуса решатель качал бы всю руку вокруг локтя — кисть к валику, плечо в другую сторону',
+  `плечо против кисти — до ${cmOf(against).toFixed(1)} см (${againstAt}); кисть идёт до валика ~25 см`,
 );
 
 // Where on its pad the elbow sits is not in the rules: centred on the pads the
