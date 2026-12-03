@@ -155,14 +155,25 @@ UI text is in Russian, and so is the conversation with the user.
     keyframe (`perUnit`: signed loads per unit of W, pad shared as solve
     shares it); |x| ≤ 1 is the break, 1..2 the pin (`#pinFrames`: the grip
     driven to the middle of the winner's touch pad until the loser's
-    `#handLow` reaches its top; `heights` per keyframe). In both, the
-    shoulders are held near where they were (`TRUNK`, 1 per dm, against a
-    radian × stiffness): the elbow is pinned, so the trunk otherwise moves for
-    free and the solver swung the arm about the elbow, hand to the pad and
-    shoulder 12–13 cm the other way (the user saw it). A trunk that gives way
-    is dragged instead (GOAL). The pin is kinematics (BOUT.pin = 0.4 s):
-    with the pin's own statics nearly every bout stalls after the break,
-    because the winner's body over the hands is not solved — stage 2.
+    `#handLow` reaches its top; `heights` per keyframe). The pin is
+    kinematics (BOUT.pin = 0.4 s): with the pin's own statics nearly every
+    bout stalls after the break, because the winner's body over the hands
+    is not solved — stage 2.
+  - Trunk step 4: in both, the winner drives with his arm and his trunk's
+    turns (`DRIVEN`; every frame carries turn/bend/lean, zero at the lock, so
+    bout.js mixes like keys). Each step (`#driveStep`, target = his last
+    frame) costs DRIVE_COST / max(DRIVE_ROOM, 1 − share/top) per radian, the
+    shares from `#statics` of the pose he is in (trunk turns with the peg,
+    winner only: `trunk: 'me' | 'opp'`); a coordinate moving against its push
+    (arm: its action's sign; trunk: against the arm's part of the hip
+    moment, so the weight may help) costs as at the limit. His shoulder sits
+    on his chest (`#chest`, TRUNK) and is held in the world except along his
+    pull (in the pin, towards the pad): without that the closed chain pushed
+    what the maxed arm could not do into the trunk (top/top bent 30°, the
+    shoulder 17 cm sideways). The loser's shoulder stays held in the world
+    (`TRUNK`, 1 per dm); a trunk that gives way is dragged (GOAL). Before
+    step 4 the winner's trunk never turned and the shoulder IR did the drive
+    (the user saw it).
   - Each link holds max × activation (tone 0.1, reaction, rise) × fatigue (Ma
     2009, k = 1/min on load/fresh max) × Hill force–velocity (arm and shoulder
     angles only; trunk and grip none). The lock's rate is where both limits
@@ -256,11 +267,23 @@ UI text is in Russian, and so is the conversation with the user.
   lifting together reach 83% of the box of the two maxima. Robust to priors and
   grouping (0–6 points); the pose part lacks force–length. A hypothesis for a
   dynamometer at an angle, not a correction to the action model.
-- Bouts (export `bouts`, 192): 53% end in a pin, 46% stall, mostly at the
-  riser, then the cup, shoulder IR and forearm rotation; breaks take 0.3–5.5 s
-  (median 0.5). With the trunk free in the break (before `TRUNK`) it was 64%:
+- Bouts (export `bouts`, 192): 59% end in a pin, 41% stall, mostly at the
+  riser, then the cup, shoulder IR and forearm rotation; breaks take 0.3–4.4 s
+  (median 0.4). With the trunk free in the break (before `TRUNK`) it was 64%:
   that rested on the shoulder swinging against the hand. TRUNK 1 → 53%, 3 →
-  55%, 0.3 → 65% (and the swing is back, 12 cm). A yielding athlete gains leverage along the break path, so the margin
+  55%, 0.3 → 65% (and the swing is back, 12 cm); the body drive (step 4) →
+  59% (23 outcomes changed, 17 stall → pin). The side pressure now goes
+  with the body: the winner's shoulder follows the hand 7 cm (side), 17 cm
+  (vs hook), 3–4 cm (vs top, press), trunk 8–28°; hooks and tops barely turn
+  it (≤ 7°); shoulder IR in the break, median 21° (was 29°), in the pin ~55°.
+- A confirmed bout artifact, old: where the margin along the path flips, the
+  lock must turn back, and sometimes both limiting links shorten that way
+  (the loser's, and one the winner moved yielding, e.g. supination); Hill
+  weakens both, the limits never meet, and with no inertia the rate goes to
+  maxRate with the force at 2–5 kg for a step: the lock cycles. 19 of 192
+  bouts before step 4, 4 after. Proposed: the lock's inertia (stage 2) or
+  turning back through a stall. The start race (30 ms of one athlete alone at
+  maxRate) is the same family. A yielding athlete gains leverage along the break path, so the margin
   rises then falls: hook vs hook with a quicker start takes ~39° of the wrist
   and stands; hook vs top at equal maxima takes ~12° of the riser and stands;
   side vs side with a quicker start pins. Hypotheses for video.
@@ -294,6 +317,6 @@ UI text is in Russian, and so is the conversation with the user.
    - reminders.
    The bot token goes into the Render environment, never into chat.
 3. Calibration from 3–5 videos of real matches, filmed from above and the side.
-4. The trunk, continued: step 4, a break driven with the body; step 5,
-   visuals. Legs are still not modelled.
+4. The trunk, continued: step 5, visuals (step 4, the break driven with the
+   body, is done). Legs are still not modelled.
 5. Small items: Render autodeploy access, and merging to the default branch.

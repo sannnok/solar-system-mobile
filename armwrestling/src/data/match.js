@@ -43,7 +43,7 @@
 import * as THREE from 'three';
 import { BASE_SIZE, Rig } from '../render/rig.js';
 import { ELBOW_RIGHT, tableLayout, touchPadFromElbow } from '../render/stage.js';
-import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, trunkAlone, trunkLoads, wrenchTorques } from './mechanics.js';
+import { JOINTS, SHOULDER_COORDS, TRUNK_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, trunkAlone, trunkLoads, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
 import { leastSquares } from './lsq.js';
@@ -292,7 +292,9 @@ const GOAL = 3; // weight of a decimetre between the lock and where the winner d
  * pinned on its pad, so the trunk carrying the shoulder would otherwise move
  * for free, and the solver would swing the whole arm about the elbow with the
  * shoulder (cheap horizontal adduction): the hand going one way and the trunk
- * the other. Held like this, the trunk moves only as far as the arm needs it.
+ * the other. The loser's shoulder is held like this; the winner's on his
+ * chest (the scapula) and in the world except along his drive, so his trunk
+ * moves where it pushes and does not give ground.
  */
 const TRUNK = 1;
 const PALM = new THREE.Vector3(-1, 0, 0); // hand-local, out of the palm
@@ -321,6 +323,11 @@ const LIMITS = {
   ir: [-60 * DEG, 70 * DEG],
   sflex: [-45 * DEG, 45 * DEG],
   hadd: [-45 * DEG, 45 * DEG],
+  // The trunk about the hips (rig.js), standing at the table: twist, side bend,
+  // forward and back (thoracolumbar ranges, roughly).
+  turn: [-40 * DEG, 40 * DEG],
+  bend: [-30 * DEG, 30 * DEG],
+  lean: [-25 * DEG, 45 * DEG],
 };
 const LIMIT = 20;
 
@@ -329,8 +336,21 @@ const YIELD = { pron: 45 * DEG, flex: 50 * DEG, dev: 35 * DEG, elbow: 40 * DEG, 
 /** How far the trunk gives way when it is the weak link, dm: the shoulder is dragged along. */
 const YIELD_BODY = 1.2;
 const DRIVE = 2.2; // dm the winner drives the lock through the break
-// The winner drives with the arm and keeps his wrist: elbow and shoulder give, the hand does not.
-const DRIVING = { pron: 1.5, flex: 1.5, dev: 1.5, elbow: 0.25, ir: 0.25, sflex: 0.4, hadd: 0.4 };
+/**
+ * How the winner shares the drive among his coordinates — the arm's and his
+ * trunk's turns about the hips. A link that shortens is weaker the faster it
+ * goes (Hill; data/bout.js), so the lock goes fastest when he moves with the
+ * links that have room and keeps still the ones at his limit. A step's cost
+ * per radian is DRIVE_COST over the coordinate's room: 1 less its link's
+ * share of his most loaded one in the pose he is in (the trunk's turns with
+ * his free hand on the peg, peg.js), never under DRIVE_ROOM. Only pushing:
+ * the other way, giving ground, costs as at his limit (#driveCosts).
+ */
+const DRIVE_COST = 0.3;
+const DRIVE_ROOM = 0.1;
+const DRIVEN = [...ARM, ...TRUNK_COORDS];
+const STILL = { turn: 0, bend: 0, lean: 0 };
+const weigh = (c, dx) => (typeof c === 'function' ? c(dx) : c);
 
 export class MatchSolver {
   constructor() {
@@ -353,23 +373,33 @@ export class MatchSolver {
   /**
    * Bring the hands into one lock: grip points together, palms facing.
    * `free` lists the [pose, key] pairs that may move; each is pulled back
-   * towards `target` (same pose shape) with its technique's stiffness.
+   * towards `target` (same pose shape) with `stiff` per radian (its
+   * technique's stiffness unless given).
    */
-  #lock(poseMe, poseOpp, atMe, atOpp, free, target, { face = true, rotation = null, goal = null, shoulders = [], stiff = () => 1, hold = GAP } = {}) {
+  #lock(poseMe, poseOpp, atMe, atOpp, free, target, { face = true, rotation = null, goal = null, shoulders = [], stiff = (p, k) => STIFF[k], hold = GAP } = {}) {
     const residual = (x) => {
       free.forEach(([p, k], i) => (p[k] = x[i]));
       const out = [];
       // Shoulders carried to `at`: a trunk that gives way is dragged there
-      // (GOAL); one that holds is kept near where it was (TRUNK).
-      for (const { side, at, weight } of shoulders) {
-        side.rig.update(side === this.me ? poseMe : poseOpp);
-        const off = side.rig.body.getWorldPosition(new THREE.Vector3()).sub(at);
-        out.push(off.x * weight, off.y * weight, off.z * weight);
-      }
+      // (GOAL); one that holds is kept near where it was (TRUNK) in the world;
+      // one that drives, on his chest and in the world except along his drive.
+      // Each rig is posed once, for its hand and its shoulders.
+      const held = (side, pose) =>
+        shoulders.forEach(({ side: who, at, chest, drive, weight }, i) => {
+          if (who !== side) return;
+          // `chest`: held where it was on the chest (#chest), which may turn about the hips.
+          const off = chest ? this.#chest(side, pose).sub(chest) : side.rig.body.getWorldPosition(new THREE.Vector3()).sub(at);
+          // `drive`: free to go that way (a unit vector), held every other way.
+          if (drive) off.addScaledVector(drive, -Math.max(0, off.dot(drive)));
+          out.splice(3 * i, 3, off.x * weight, off.y * weight, off.z * weight);
+        });
+      out.length = 3 * shoulders.length;
       const a = this.#point(this.me, poseMe, atMe);
+      held(this.me, poseMe);
       const nMe = this.#palm(this.me);
       const uMe = ALONG.clone().transformDirection(this.me.rig.hand.matrixWorld);
       const b = this.#point(this.opp, poseOpp, atOpp);
+      held(this.opp, poseOpp);
       const nOpp = this.#palm(this.opp);
       const uOpp = ALONG.clone().transformDirection(this.opp.rig.hand.matrixWorld);
       if (CLASP.cross !== null) out.push((crossing(nMe, nOpp, uMe, uOpp) - CLASP.cross) * CLASP.weight);
@@ -384,7 +414,7 @@ export class MatchSolver {
         out.push(n.x * FACE, n.y * FACE, n.z * FACE);
       }
       if (rotation !== null) out.push(((poseMe.pron + poseOpp.pron) / 2 - rotation) * TURN);
-      free.forEach(([p, k], i) => out.push((x[i] - target(p)[k]) * STIFF[k] * stiff(p, k)));
+      free.forEach(([p, k], i) => out.push((x[i] - target(p)[k]) * stiff(p, k, x[i] - target(p)[k])));
       // A joint past its anatomical range pushes back hard.
       free.forEach(([, k], i) => out.push((Math.max(0, x[i] - LIMITS[k][1]) + Math.min(0, x[i] - LIMITS[k][0])) * LIMIT));
       return out;
@@ -640,12 +670,13 @@ export class MatchSolver {
       // trunkLoads): the arm's part, the upper body's weight and both, each as
       // a share of the trunk's own maxima, and the contact force (kg) at which
       // the trunk alone would give out. A report: the trunk's turns are not
-      // links yet. Only for the settled lock.
-      trunk: trunk ? this.#trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp, capsMe, capsOpp) : null,
+      // links yet. For the settled lock (`trunk: true`), and for the winner
+      // ('me' | 'opp') along a break, where it prices his steps (#driveCosts).
+      trunk: trunk ? this.#trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp, capsMe, capsOpp, trunk === true ? ['me', 'opp'] : [trunk]) : null,
     };
   }
 
-  #trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp, capsMe, capsOpp) {
+  #trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp, capsMe, capsOpp, who = ['me', 'opp']) {
     const kg = (scale) => (scale * W.F.length()) / G;
     // The table sits centred between the elbows; the pegs stand midway along it.
     const sites = pegSites(this.opp.outer.position);
@@ -655,7 +686,10 @@ export class MatchSolver {
       const { scale, link } = trunkAlone(loads, s);
       return { ...loads, aloneLimit: { newtons: scale, kg: kg(scale), link }, peg: this.#peg(who, pose, sign, loads, s, caps, sites[who], kg) };
     };
-    return { me: side('me', poseMe, 1, padMe, capsMe), opp: side('opp', poseOpp, -1, padOpp, capsOpp) };
+    return {
+      me: who.includes('me') ? side('me', poseMe, 1, padMe, capsMe) : null,
+      opp: who.includes('opp') ? side('opp', poseOpp, -1, padOpp, capsOpp) : null,
+    };
   }
 
   /**
@@ -766,9 +800,12 @@ export class MatchSolver {
     this.opp.rig.setSize(result.sizes.opp);
     this.opp.outer.position.copy(result.offset);
     this.opp.outer.updateMatrixWorld(true);
-    const start = { me: { ...result.poses.meRad }, opp: { ...result.poses.oppRad } };
+    // The trunks' turns start at zero, which leaves the rigs as they were.
+    const start = { me: { ...result.poses.meRad, ...STILL }, opp: { ...result.poses.oppRad, ...STILL } };
     const poses = { me: { ...start.me }, opp: { ...start.opp } };
     const frames = [];
+    const ctx = this.#context(result);
+    const cost = this.#driveCosts(result.trunk ? result : this.#statics(start.me, start.opp, { ...ctx, trunk: winner }), winner);
 
     if (link.joint === 'grip') {
       // The fingers open; the winner's hand pulls out along his own pull.
@@ -789,7 +826,7 @@ export class MatchSolver {
               gap.x * GAP,
               gap.y * GAP,
               gap.z * GAP,
-              ...free.map(([, k], j) => (x[j] - start[winner][k]) * STIFF[k] * DRIVING[k]),
+              ...free.map(([, k], j) => (x[j] - start[winner][k]) * weigh(cost[k], x[j] - start[winner][k])),
               ...free.map(([, k], j) => (Math.max(0, x[j] - LIMITS[k][1]) + Math.min(0, x[j] - LIMITS[k][0])) * LIMIT),
             ];
           },
@@ -802,7 +839,8 @@ export class MatchSolver {
     }
 
     // A joint gives way the direction it is pushed, and the winner drives the
-    // lock through it along his own pull; his arm moves, the loser's holds on.
+    // lock through it along his own pull, with his arm and his trunk (each
+    // coordinate as far as its link has room); the loser's arm holds on.
     // When it is the trunk, nothing is pinned: the loser's shoulder is dragged
     // the way it is pulled and his arm swings about the elbow on the pad.
     const q = link.joint;
@@ -811,30 +849,91 @@ export class MatchSolver {
     const dir = -link.action.sign;
     const turn = (start.me.pron + start.opp.pron) / 2;
     const pinned = body ? [null, null] : [poses[loser], q];
-    const free = [...ARM.map((k) => [poses.me, k]), ...ARM.map((k) => [poses.opp, k])].filter(
+    // The winner drives with his arm and his trunk's turns about the hips; the loser's arm follows.
+    const free = [...DRIVEN.map((k) => [poses[winner], k]), ...ARM.map((k) => [poses[loser], k])].filter(
       ([p, k]) => !(p === pinned[0] && k === pinned[1]),
     );
     const side = this[loser];
     const held = this.#shoulders(start);
     const along = new THREE.Vector3(q === 'bx' ? 1 : 0, q === 'by' ? 1 : 0, q === 'bz' ? 1 : 0).transformDirection(side.rig.root.matrixWorld);
+    const chest = this.#chest(this[winner], start[winner]);
+    const pull = drive.clone().normalize();
     for (let i = 0; i < count; i++) {
       const t = i / (count - 1);
       if (!body) poses[loser][q] = start[loser][q] + dir * YIELD[q] * t;
-      this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses.me ? start.me : start.opp), {
+      // Each step of the winner's is shared by the room his links have in the pose he is in.
+      const step = this.#driveStep(poses, winner, i === 0 ? cost : null, ctx);
+      this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses[winner] ? step.from : start[loser]), {
         // The lock keeps its turn unless the rotation itself is what gives way.
         rotation: q === 'pron' ? null : turn,
         goal: result.dock.clone().addScaledVector(drive, DRIVE * t),
-        // Both trunks hold, unless it is the loser's trunk that gives: then his shoulder is dragged.
+        // The winner's shoulder rides on his chest as it turns; the loser's
+        // holds where it was, unless it is his trunk that gives: then it is dragged.
         shoulders: [
-          { side: this[winner], at: held[winner], weight: TRUNK },
+          { side: this[winner], chest, weight: TRUNK },
+          { side: this[winner], at: held[winner], drive: pull, weight: TRUNK },
           body ? { side, at: held[loser].clone().addScaledVector(along, dir * YIELD_BODY * t), weight: GOAL } : { side, at: held[loser], weight: TRUNK },
         ],
-        stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
+        stiff: (p, k, dx) => (p === poses[winner] ? weigh(step.cost[k], dx) : STIFF[k]),
         hold: 4 * GAP, // the hands stay locked; the drive goes only as far as they can
       });
       frames.push({ me: { ...poses.me }, opp: { ...poses.opp } });
     }
     return { loser, link, frames };
+  }
+
+  /** What solve() was given, for #statics along a path (with the trunks). */
+  #context(result) {
+    return {
+      techMe: TECHNIQUES.find((t) => t.id === result.settings.me),
+      techOpp: TECHNIQUES.find((t) => t.id === result.settings.opp),
+      g: result.grip,
+      at: result.at,
+      capsMe: result.settings.capsMe,
+      capsOpp: result.settings.capsOpp,
+      pad: result.settings.pad,
+      split: result.settings.split,
+      trunk: true,
+    };
+  }
+
+  /**
+   * The winner's cost per radian of each coordinate he drives with (DRIVEN),
+   * from the statics `st` of a pose: DRIVE_COST over its room — 1 less its
+   * link's share of his most loaded one, the trunk's turns with his free hand
+   * on the peg.
+   */
+  #driveCosts(st, winner) {
+    const list = st[winner];
+    const top = Math.max(list[0].share, 1e-9);
+    const trunk = st.trunk[winner];
+    const share = Object.fromEntries(TRUNK_COORDS.map((q) => [q, trunk.peg.shares[q]]));
+    // The way each coordinate drives: against the opponent's load on it (a
+    // load towards +q is pushed back by turning towards −q); for the trunk,
+    // against the arm's part, so that its weight may help.
+    const push = Object.fromEntries(TRUNK_COORDS.map((q) => [q, -Math.sign(trunk.arm[q])]));
+    for (const d of list) {
+      if (d.share >= (share[d.joint] ?? 0)) [share[d.joint], push[d.joint]] = [d.share, d.action.sign];
+    }
+    const hold = DRIVE_COST / DRIVE_ROOM;
+    return Object.fromEntries(
+      DRIVEN.map((k) => {
+        const cost = DRIVE_COST / Math.max(DRIVE_ROOM, 1 - (share[k] ?? 0) / top);
+        // Giving way is not driving: the other way he holds, as at his limit.
+        return [k, (dx) => (dx * (push[k] ?? 0) >= 0 ? cost : hold)];
+      }),
+    );
+  }
+
+  /** The winner's next step: from where he is, at the costs of the pose he is in (`cost` if known). */
+  #driveStep(poses, winner, cost, ctx) {
+    return { from: { ...poses[winner] }, cost: cost ?? this.#driveCosts(this.#statics(poses.me, poses.opp, { ...ctx, trunk: winner }), winner) };
+  }
+
+  /** Where the shoulder sits on the chest in this pose (Rig.bodyOffset, dm). */
+  #chest(side, pose) {
+    const { bx, by, bz } = side.rig.bodyOffset(pose);
+    return new THREE.Vector3(bx, by, bz).multiplyScalar(10);
   }
 
   /** Where each athlete's shoulder is in these poses, world. */
@@ -879,18 +978,24 @@ export class MatchSolver {
     const pad = this.#touchPad(winner, poses[winner]);
     this.opp.rig.update(poses.opp);
     const grip = this.#point(this.me, poses.me, result.at.me);
-    const free = [...ARM.map((k) => [poses.me, k]), ...ARM.map((k) => [poses.opp, k])];
+    const free = [...DRIVEN.map((k) => [poses[winner], k]), ...ARM.map((k) => [poses[loser], k])];
     const held = this.#shoulders(start);
-    const shoulders = ['me', 'opp'].map((key) => ({ side: this[key], at: held[key], weight: TRUNK }));
+    const ctx = this.#context(result);
+    const shoulders = [
+      { side: this[winner], chest: this.#chest(this[winner], start[winner]), weight: TRUNK },
+      { side: this[winner], at: held[winner], drive: pad.clone().sub(grip).normalize(), weight: TRUNK },
+      { side: this[loser], at: held[loser], weight: TRUNK },
+    ];
     const frames = [];
     for (let i = 1; i <= count + 8; i++) {
       const t = i / count; // past 1 the grip is aimed below the pad's top
       const goal = grip.clone().lerp(pad.clone().setY(pad.y + PIN_ABOVE * (2 - t)), Math.min(t, 1));
       if (t > 1) goal.y = pad.y + PIN_ABOVE * (2 - t);
-      this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses.me ? start.me : start.opp), {
+      const step = this.#driveStep(poses, winner, null, ctx);
+      this.#lock(poses.me, poses.opp, result.at.me, result.at.opp, free, (p) => (p === poses[winner] ? step.from : start[loser]), {
         goal,
         shoulders,
-        stiff: (p, k) => (p === poses[winner] ? DRIVING[k] : 1),
+        stiff: (p, k, dx) => (p === poses[winner] ? weigh(step.cost[k], dx) : STIFF[k]),
         hold: 4 * GAP,
       });
       frames.push({ me: { ...poses.me }, opp: { ...poses.opp } });
@@ -913,19 +1018,10 @@ export class MatchSolver {
    * the hands come apart: no pin, and the statics stay those of the lock.
    */
   boutPath(result, count = 12, pinCount = 8) {
-    const ctx = {
-      techMe: TECHNIQUES.find((t) => t.id === result.settings.me),
-      techOpp: TECHNIQUES.find((t) => t.id === result.settings.opp),
-      g: result.grip,
-      at: result.at,
-      capsMe: result.settings.capsMe,
-      capsOpp: result.settings.capsOpp,
-      pad: result.settings.pad,
-      split: result.settings.split,
-    };
+    const ctx = { ...this.#context(result), trunk: false };
     const branch = (loser) => {
       const { link, frames } = this.breakdown(result, count, loser);
-      frames[0] = { me: { ...result.poses.meRad }, opp: { ...result.poses.oppRad } };
+      frames[0] = { me: { ...result.poses.meRad, ...STILL }, opp: { ...result.poses.oppRad, ...STILL } };
       const slip = link.joint === 'grip';
       const winner = loser === 'me' ? 'opp' : 'me';
       const padTop = this.#touchPad(winner, frames[0][winner]).y;
@@ -974,7 +1070,7 @@ export class MatchSolver {
 export const MODEL = {
   grip: { PROFILE, WEB, BEAR, HOLD, PATCH, DEPTH_Y, STRAP_Y, Y_RANGE, PINCH },
   lock: { STIFF, GAP, FACE, TURN, GOAL, LIMITS, LIMIT },
-  breakdown: { YIELD, YIELD_BODY, DRIVE, DRIVING },
+  breakdown: { YIELD, YIELD_BODY, DRIVE, DRIVE_COST, DRIVE_ROOM },
 };
 
 /**

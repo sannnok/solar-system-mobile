@@ -120,6 +120,8 @@ for (const [k, [lo, hi]] of Object.entries(M.MODEL.lock.LIMITS)) {
 for (const [k, v] of Object.entries(M.MODEL.breakdown.YIELD)) param('срыв', `YIELD.${k}`, r(v * DEG, 1), '°', 'насколько уступает сустав в анимации срыва', 'для анимации', '', 'data/match.js');
 param('срыв', 'YIELD_BODY', r(M.MODEL.breakdown.YIELD_BODY * 10, 1), 'см', 'насколько утаскивает плечо, когда сдаёт корпус', 'для анимации', '', 'data/match.js');
 param('срыв', 'DRIVE', r(M.MODEL.breakdown.DRIVE * 10, 1), 'см', 'насколько победитель продавливает замок', 'для анимации', '', 'data/match.js');
+param('срыв', 'DRIVE_COST', M.MODEL.breakdown.DRIVE_COST, '1/рад', 'цена радиана шага победителя у звена без нагрузки; делится на запас звена (1 − доля / доля самого нагруженного)', 'оценка', 'сила–скорость по Хиллу: звено с запасом движется охотнее', 'data/match.js');
+param('срыв', 'DRIVE_ROOM', M.MODEL.breakdown.DRIVE_ROOM, '', 'наименьший запас звена в цене шага; по этой цене победитель и уступает', 'оценка', '', 'data/match.js');
 param('пересчёт', 'Epley', '1RM = вес × (1 + повторы/30)', '', 'разовый максимум из подхода', 'литература', 'Epley, 1985', 'data/tests.js');
 param('пересчёт', 'g', G, 'м/с²', 'ускорение свободного падения', 'константа', '', 'data/tests.js');
 table(

@@ -1110,9 +1110,15 @@ expect(
 let pinsOk = true;
 let pinCount = 0;
 const pinNotes = [];
-// The trunk in the break and the pin: the winner's shoulder may not swing against his hand.
+// The trunk in the break and the pin: the winner's shoulder may not swing
+// against his hand; in a side pressure it goes with it; his trunk's turns stay
+// within their ranges.
 let against = 0;
 let againstAt = '';
+let sideAlong = Infinity;
+let sideTurn = Infinity;
+let trunkOver = 0;
+let trunkMost = { angle: 0, at: '' };
 for (const a of TECHNIQUES) {
   for (const b of TECHNIQUES) {
     const r = match(a.id, b.id);
@@ -1135,6 +1141,18 @@ for (const a of TECHNIQUES) {
           against = Math.abs(sh - sh0);
           againstAt = `${a.id}/${b.id}`;
         }
+        for (const q of ['turn', 'bend', 'lean']) {
+          const v = f[winner][q] ?? 0;
+          trunkOver = Math.max(trunkOver, v - L[q][1], L[q][0] - v);
+          if (Math.abs(v) > trunkMost.angle) trunkMost = { angle: Math.abs(v), at: `${a.id}/${b.id} ${q}` };
+        }
+      }
+      if (a.id === 'side' && b.id === 'side') {
+        // Along the hand, at the end of the break: the side pressure is driven with the body.
+        const fb = br.frames[br.breakFrames - 1];
+        const [sh, hand] = posed(fb);
+        sideAlong = Math.min(sideAlong, (sh - sh0) * Math.sign(hand - hand0));
+        sideTurn = Math.min(sideTurn, Math.max(...['turn', 'bend', 'lean'].map((q) => Math.abs(fb[winner][q] ?? 0))));
       }
       pinCount++;
       const h = br.heights;
@@ -1154,8 +1172,18 @@ expect(
 
 expect(
   against < 0.5,
-  'В срыве и дожиме корпус победителя не уходит против его кисти: локоть стоит на подушке, и без опоры корпуса решатель качал бы всю руку вокруг локтя — кисть к валику, плечо в другую сторону',
+  'В срыве и дожиме корпус победителя не уходит против его кисти: он ведёт срыв и не уступает — плечо держится всюду, кроме направления его тяги, иначе цепь через подушку выдавила бы в корпус то, чего не может рука на пределе',
   `плечо против кисти — до ${cmOf(against).toFixed(1)} см (${againstAt}); кисть идёт до валика ~25 см`,
+);
+expect(
+  sideAlong > 0.4 && sideTurn > 8 * DEG,
+  'Боковое ведут корпусом: у победителя есть запас в поворотах корпуса, и плечо идёт за кистью к его валику',
+  `боковое/боковое: плечо вслед за кистью ${cmOf(sideAlong).toFixed(1)} см к концу срыва, корпус до ${(sideTurn / DEG).toFixed(0)}°`,
+);
+expect(
+  trunkOver < 1 * DEG,
+  'Корпус победителя поворачивается в пределах подвижности: скручивание ±40°, наклон вбок ±30°, вперёд до 45°, назад до 25°',
+  `больше всего ${(trunkMost.angle / DEG).toFixed(0)}° (${trunkMost.at}); за пределом ${(Math.max(0, trunkOver) / DEG).toFixed(1)}°`,
 );
 
 // Where on its pad the elbow sits is not in the rules: centred on the pads the
