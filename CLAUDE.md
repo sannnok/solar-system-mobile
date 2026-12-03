@@ -71,6 +71,10 @@ UI text is in Russian, and so is the conversation with the user.
     `solve()` returns it as `trunk` (skipped with `trunk: false` in sweeps,
     needs and the verdict range); not in the verdict or the pad LP. The lint
     checks it against moments about the hips.
+  - `TRUNK_ALONE` (Pan et al. 2025, seated, pelvis and shoulders held): the
+    trunk's muscles alone. `trunkAlone` gives the load scale at which they
+    would give out (`trunk.*.aloneLimit`). Not a link: without the peg hand
+    the twist would decide most side and press bouts (see below).
 - `data/match.js`. The opponent is the same rig turned 180° about the vertical,
   not mirrored.
   - The grip is a lock: the hands meet web to web (thumb crotch on thumb
@@ -235,6 +239,12 @@ UI text is in Russian, and so is the conversation with the user.
   rises then falls: hook vs hook with a quicker start takes ~39° of the wrist
   and stands; hook vs top at equal maxima takes ~12° of the riser and stands;
   side vs side with a quicker start pins. Hypotheses for video.
+- The trunk alone (literature maxima, no legs, no peg hand) would give out
+  first, nearly always by twist: typical arms 0% of my hook/top, 21% side,
+  63% press; trained 26–100%; the winner would change in 3–21% (typical) and
+  8–54% (trained). Not in the verdict: the peg hand turns the chest directly,
+  past the lumbar spine, so it must be modelled first (a second support,
+  chosen like the pad, limited by the free arm).
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a

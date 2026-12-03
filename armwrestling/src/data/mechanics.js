@@ -39,6 +39,21 @@ export const TRUNK_COORDS = ['turn', 'bend', 'lean'];
  */
 export const UPPER_BODY = { mass: 80, share: 0.628 };
 const G = 9.81;
+/**
+ * The trunk's own isometric maxima about the hips, N·m: young men seated with
+ * the shoulders and the pelvis held (Pan et al. 2025: 61 men, 24 years, 73 kg;
+ * medians). These are the trunk's muscles alone — no legs, no other hand on
+ * its peg — so in a match they understate what holds the trunk. By the way the
+ * trunk turns to hold: '+' towards +q (turn left, bend left, flex forward),
+ * '-' towards −q (turn right, bend right, extend).
+ */
+export const TRUNK_ALONE = {
+  turn: { '+': 47.7, '-': 49.2 },
+  bend: { '+': 71.3, '-': 63.2 },
+  lean: { '+': 87.3, '-': 118.1 },
+};
+/** What it takes to hold a load L on a trunk turn: a load towards +q is held by turning towards −q. */
+const aloneCap = (q, load) => TRUNK_ALONE[q][load > 0 ? '-' : '+'];
 /** Elbow on the pad, skin on vinyl: an estimate, not a measurement. */
 export const PAD_FRICTION = 0.5;
 const EPS = 1e-3;
@@ -141,13 +156,36 @@ export function trunkLoads(rig, pose, point, F, M, R, { mass = UPPER_BODY.mass }
   const elbow = elbowMotion(rig, pose, TRUNK_COORDS);
   const com = pointMotion(rig, pose, (r) => r.torso.localToWorld(TRUNK_COM.clone()), TRUNK_COORDS);
   const weight = UPPER_BODY.share * mass * G;
-  const out = { arm: {}, weight: {}, total: {} };
+  const out = { arm: {}, weight: {}, total: {}, alone: {} };
   for (const q of TRUNK_COORDS) {
     out.arm[q] = hand[q] + DM * elbow[q].dot(R);
     out.weight[q] = -DM * weight * com[q].y;
     out.total[q] = out.arm[q] + out.weight[q];
+    out.alone[q] = Math.abs(out.total[q]) / aloneCap(q, out.total[q]);
   }
   return out;
+}
+
+/**
+ * Where the trunk alone (TRUNK_ALONE) would give out: the scale of the
+ * contested load at which its first turn reaches its maximum, with the arm's
+ * part growing with the load (`loads` at scale `s`, trunkLoads) and the weight
+ * fixed. The pad's push grows with the load as chosen without the trunk's
+ * turns, so this is the most the trunk alone could matter. 0 if the weight
+ * alone is too much.
+ */
+export function trunkAlone(loads, s) {
+  let scale = Infinity;
+  let link = null;
+  for (const q of TRUNK_COORDS) {
+    const a = loads.arm[q] / s;
+    const g = loads.weight[q];
+    const up = TRUNK_ALONE[q]['-'];
+    const down = TRUNK_ALONE[q]['+'];
+    const k = g > up || g < -down ? 0 : a > 1e-12 ? (up - g) / a : a < -1e-12 ? (down + g) / -a : Infinity;
+    if (k < scale) [scale, link] = [k, q];
+  }
+  return { scale, link };
 }
 
 const UP = new THREE.Vector3(0, 1, 0);

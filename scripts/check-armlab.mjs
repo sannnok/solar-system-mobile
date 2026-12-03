@@ -505,6 +505,29 @@ expect(
   'Вес верха тела тянет корпус вперёд; в боковом рука (подушка под локтем перед тазом) запрокидывает его назад сильнее веса, в верхе наклоняет вперёд вместе с ним',
   `вес вперёд ${leanWeight[0].toFixed(0)}…${leanWeight[1].toFixed(0)} Н·м; боковое: рука ${sideLean.arm.lean.toFixed(0)}, всего ${sideLean.total.lean.toFixed(0)}; верх: рука ${topLean.arm.lean.toFixed(0)}, всего ${topLean.total.lean.toFixed(0)}`,
 );
+// The trunk alone at the literature's maxima (TRUNK_ALONE: seated, pelvis and shoulders held, no
+// legs, no peg hand): where it would give out, against where the arm does.
+const { TRUNK_ALONE } = await import('../armwrestling/src/data/mechanics.js');
+const aloneOf = (r) => {
+  const t = r.trunk.me;
+  const k = t.aloneLimit.newtons;
+  // At its own limit the first turn is exactly at its maximum (the arm's part grows with the load, the weight does not).
+  const at = TRUNK_TURNS.map((q) => {
+    const load = t.weight[q] + (t.arm[q] / r.newtons) * k;
+    return Math.abs(load) / TRUNK_ALONE[q][load > 0 ? '-' : '+'];
+  });
+  return { ratio: k / r.sMe, link: t.aloneLimit.link, top: Math.max(...at) };
+};
+const aloneSide = aloneOf(versus('side', 'side'));
+const alonePress = aloneOf(versus('press', 'press'));
+const aloneHook = aloneOf(versus('hook', 'hook'));
+const aloneTop = aloneOf(versus('top', 'top'));
+expect(
+  Math.abs(aloneSide.ratio - 1) < 0.1 && alonePress.ratio < 0.95 && aloneSide.link === 'turn' && alonePress.link === 'turn' && aloneHook.ratio > 1.5 && aloneTop.ratio > 1.5 &&
+    [aloneSide, alonePress, aloneHook, aloneTop].every((x) => Math.abs(x.top - 1) < 1e-9),
+  'Один корпус (силы из литературы, без ног и рукояти) сдался бы скруткой: в прессе раньше руки, в боковом вровень с ней, в крюке и верхе много позже',
+  `предел корпуса к пределу руки: боковое ${aloneSide.ratio.toFixed(2)}, пресс ${alonePress.ratio.toFixed(2)}, крюк ${aloneHook.ratio.toFixed(2)}, верх ${aloneTop.ratio.toFixed(2)}`,
+);
 expect(
   worstHip < 1e-3,
   'Корпус на таз: моменты по виртуальной работе совпадают с моментами силы кисти, подушки и веса верха тела относительно таза',

@@ -40,7 +40,7 @@ const { TABLE, TOUCH_SLANT } = await import(src('render/stage.js'));
 const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
 const { MUSCLES } = await import(src('data/anatomy.js'));
 const { EXERCISES, RHYTHM, effort, phaseAt, poseAt } = await import(src('data/exercises.js'));
-const { COORDS, PAD_FRICTION, TRUNK_COORDS, UPPER_BODY, jointDemands, elbowMotion, resistanceLoads, padLinks } = await import(src('data/mechanics.js'));
+const { COORDS, PAD_FRICTION, TRUNK_COORDS, TRUNK_ALONE, UPPER_BODY, jointDemands, elbowMotion, resistanceLoads, padLinks } = await import(src('data/mechanics.js'));
 const M = await import(src('data/match.js'));
 const T = await import(src('data/tests.js'));
 
@@ -90,6 +90,11 @@ param('корпус', 'hips from shoulder', HIP.toArray().map((x) => r(x * 10, 1
 param('корпус', 'upper body mass', UPPER_BODY.mass, 'кг', 'масса тела спортсмена для веса верха тела', 'оценка', 'приложение её не спрашивает', 'data/mechanics.js');
 param('корпус', 'upper body share', UPPER_BODY.share, 'доля массы', 'верх тела, опирающийся на таз: голова, туловище и другая рука', 'литература', 'Winter 2009: HAT 0,678 без руки на столе 0,050', 'data/mechanics.js');
 param('корпус', 'upper body centre of mass', TRUNK_COM.toArray().map((x) => r(x * 10, 1)).join(' / '), 'см', 'центр масс верха тела от центра правого плеча в покое: 0,626 пути от таза к середине плеч', 'литература + оценка', 'Winter 2009 (HAT); середина плеч и наклон — оценка для стойки', 'render/rig.js');
+for (const [q, name] of [['turn', ['скрутка влево', 'скрутка вправо']], ['bend', ['наклон влево', 'наклон вправо']], ['lean', ['сгибание (вперёд)', 'разгибание (назад)']]]) {
+  ['+', '-'].forEach((dir, i) =>
+    param('корпус', `TRUNK_ALONE.${q}${dir}`, TRUNK_ALONE[q][dir], 'Н·м', `максимум корпуса на тазу: ${name[i]} — одни мышцы корпуса, сидя, таз и плечи закреплены; без ног и руки на рукояти`, 'литература', 'Pan и др. 2025, 61 мужчина 24 лет, 73 кг, медианы', 'data/mechanics.js'),
+  );
+}
 param('рука', 'elbow centre over pad', 2.8, 'см', 'от центра локтя до поверхности подушки', 'оценка', 'мягкие ткани под локтём', 'render/overlays.js');
 param('схватка', 'PAD_DISTANCE', r(M.PAD_DISTANCE * 10, 1), 'см', 'между центрами локтей вдоль стола', 'оценка', 'не измерено', 'data/match.js');
 param('схватка', 'PAD_LATERAL', r(M.PAD_LATERAL * 10, 1), 'см', 'между локтями поперёк стола: каждый локоть на внутренней части своей подушки, в 2 см вправо от центральной линии (правила задают подушки, а не место локтя на них); в центрах подушек было бы 15,2 см, и кисти в замке разгибались бы ~1° на см', 'оценка', 'не измерено — по видео', 'data/match.js');
@@ -287,6 +292,12 @@ const matchCols = [
       ];
     }),
   ),
+  ...['me', 'opp'].flatMap((who) => [
+    ...TRUNK_COORDS.map((q) => [`${who}_trunk_alone_${q}_share`, 'доля', `${who === 'me' ? 'твой' : 'его'} корпус на таз (${q}) как доля силы одного корпуса (TRUNK_ALONE, без ног и рукояти)`]),
+    [`${who}_trunk_alone_limit_N`, 'Н', 'масштаб нагрузки, на котором сдался бы один корпус (подушка как выбрана без поворотов корпуса); сравнить с limit_' + who + '_N'],
+    [`${who}_trunk_alone_limit_kg`, 'кг', 'то же как сила между кистями'],
+    [`${who}_trunk_alone_link`, '', 'какой поворот корпуса сдался бы первым'],
+  ]),
   ...ids.map((id) => [`me_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на твоё звено ${id} в момент срыва`]),
   ...ids.map((id) => [`me_share_${id}`, 'доля', `то же как доля твоего максимума`]),
   ...ids.map((id) => [`opp_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на звено ${id} соперника`]),
@@ -359,6 +370,10 @@ const row = (settings, meta) => {
       return [r(h.torsion, 2), r(h.bending, 2), r(h.axial, 1), r(h.shear, 1)];
     }),
     ...['me', 'opp'].flatMap((who) => TRUNK_COORDS.flatMap((q) => ['arm', 'weight', 'total'].map((k) => r(res.trunk[who][k][q], 2)))),
+    ...['me', 'opp'].flatMap((who) => {
+      const t = res.trunk[who];
+      return [...TRUNK_COORDS.map((q) => r(t.alone[q], 4)), r(t.aloneLimit.newtons, 2), r(t.aloneLimit.kg, 2), t.aloneLimit.link ?? ''];
+    }),
     ...ids.map((id) => link(res.me, id, 'torque')),
     ...ids.map((id) => link(res.me, id, 'share')),
     ...ids.map((id) => link(res.opp, id, 'torque')),

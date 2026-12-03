@@ -43,7 +43,7 @@
 import * as THREE from 'three';
 import { BASE_SIZE, Rig } from '../render/rig.js';
 import { ELBOW_RIGHT, tableLayout, touchPadFromElbow } from '../render/stage.js';
-import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, trunkLoads, wrenchTorques } from './mechanics.js';
+import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, trunkAlone, trunkLoads, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
 
@@ -668,15 +668,21 @@ export class MatchSolver {
       me: links(perMe, capsMe, fingers.me, padMe, s),
       opp: links(perOpp, capsOpp, fingers.opp, padOpp, s),
       // What each trunk holds about the hips at that force, N·m (mechanics.js,
-      // trunkLoads): the arm's part, the upper body's weight and both. A report:
-      // the trunk's turns are not links yet. Only for the settled lock.
-      trunk: trunk
-        ? {
-            me: trunkLoads(this.me.rig, poseMe, bear.me, W.F.clone().multiplyScalar(s), W.M.clone().multiplyScalar(s), padMe.R.clone().multiplyScalar(s)),
-            opp: trunkLoads(this.opp.rig, poseOpp, bear.opp, W.F.clone().multiplyScalar(-s), W.M.clone().multiplyScalar(-s), padOpp.R.clone().multiplyScalar(s)),
-          }
-        : null,
+      // trunkLoads): the arm's part, the upper body's weight and both, each as
+      // a share of the trunk's own maxima, and the contact force (kg) at which
+      // the trunk alone would give out. A report: the trunk's turns are not
+      // links yet. Only for the settled lock.
+      trunk: trunk ? this.#trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp) : null,
     };
+  }
+
+  #trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp) {
+    const side = (who, pose, sign, pad) => {
+      const loads = trunkLoads(this[who].rig, pose, bear[who], W.F.clone().multiplyScalar(sign * s), W.M.clone().multiplyScalar(sign * s), pad.R.clone().multiplyScalar(s));
+      const { scale, link } = trunkAlone(loads, s);
+      return { ...loads, aloneLimit: { newtons: scale, kg: (scale * W.F.length()) / G, link } };
+    };
+    return { me: side('me', poseMe, 1, padMe), opp: side('opp', poseOpp, -1, padOpp) };
   }
 
   /**
