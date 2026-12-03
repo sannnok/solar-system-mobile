@@ -98,7 +98,9 @@ export class Overlays {
     this.group.add(this.mine);
     this.mine.visible = false;
     this.pads = [makeArrow(PAD), makeArrow(PAD)];
-    for (const arrow of this.pads) {
+    // What each free hand does to its peg, from the fist.
+    this.pegs = [makeArrow(PAD), makeArrow(PAD)];
+    for (const arrow of [...this.pads, ...this.pegs]) {
       arrow.visible = false;
       this.group.add(arrow);
     }
@@ -183,14 +185,17 @@ export class Overlays {
   }
 
   /**
-   * Enter match mode with { contact, fMe, fOpp, oppRig, pads: { me, opp } }
-   * (world space; pads in newtons), or leave it with null. Exercise visuals
-   * are hidden while it lasts.
+   * Enter match mode with { contact, fMe, fOpp, oppRig, pads: { me, opp },
+   * pegs: { me, opp }, free: [my free arm, his] } (world space; pads — the
+   * pad's push on each elbow — and pegs — each free hand's push on its peg —
+   * in newtons, pegs may be null), or leave it with null. Exercise visuals are
+   * hidden while it lasts.
    */
   setMatch(match) {
     this.match = match;
     const on = Boolean(match);
     for (const arrow of this.pads) arrow.visible = on && this.visible && Boolean(match.pads);
+    for (const arrow of this.pegs) arrow.visible = on && this.visible && Boolean(match.pegs);
     for (const mesh of [this.cable, this.pulley, this.post, this.resist]) mesh.visible = !on && this.resistDef?.kind === 'cable' && (mesh !== this.resist || this.visible);
     this.opponent.visible = on ? this.visible : this.visible && this.resistDef?.kind !== 'cable';
     for (const { arrow } of this.active) arrow.visible = !on && this.visible;
@@ -236,6 +241,7 @@ export class Overlays {
       this.mine.visible = visible;
       this.opponent.visible = visible;
       for (const arrow of this.pads) arrow.visible = visible && Boolean(this.match.pads);
+      for (const arrow of this.pegs) arrow.visible = visible && Boolean(this.match.pegs);
       for (const z of this.zones) z.mesh.visible = visible && z.load > 0.5;
       return;
     }
@@ -277,7 +283,8 @@ export class Overlays {
       }
       // The pads under the elbows: the arrow ends where the elbow meets the pad.
       if (m.pads) {
-        const most = Math.max(1, m.pads.me.length(), m.pads.opp.length());
+        const pegs = m.pegs ? [m.pegs.me, m.pegs.opp] : [];
+        const most = Math.max(1, m.pads.me.length(), m.pads.opp.length(), ...pegs.map((F) => F.length()));
         [[rig, m.pads.me], [m.oppRig, m.pads.opp]].forEach(([r, R], i) => {
           const arrow = this.pads[i];
           arrow.visible = this.visible && R.length() > 1;
@@ -289,6 +296,17 @@ export class Overlays {
           arrow.position.copy(a).addScaledVector(d, -len);
           arrow.quaternion.setFromUnitVectors(v3(0, 1, 0), d);
           arrow.userData.setLength(len);
+          arrow.userData.material.opacity = 0.8;
+        });
+        // The free hands: from the fist, the way it pushes the peg, on the pads' scale.
+        pegs.forEach((F, i) => {
+          const arrow = this.pegs[i];
+          arrow.visible = this.visible && F.length() > 1;
+          if (!arrow.visible) return;
+          m.free[i].hand.localToWorld(a.copy(HANDLE.center));
+          arrow.position.copy(a);
+          arrow.quaternion.setFromUnitVectors(v3(0, 1, 0), d.copy(F).normalize());
+          arrow.userData.setLength(0.25 + (0.6 * F.length()) / most);
           arrow.userData.material.opacity = 0.8;
         });
       }

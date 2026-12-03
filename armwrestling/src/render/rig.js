@@ -100,6 +100,12 @@ export const HIP = v3(-1.3, -4.6, -1.5);
  * shoulder height. An estimate for a squared stance.
  */
 export const TRUNK_COM = HIP.clone().lerp(v3(-1.45, 0, 0), 0.626);
+/**
+ * The other shoulder's centre ('T' frame): across the chest at shoulder
+ * height, where the drawn torso ends. The free arm on its peg hangs from it
+ * (data/peg.js).
+ */
+export const OTHER_SHOULDER = v3(-2.9, 0, 0);
 
 const AX = v3(1, 0, 0);
 const AY = v3(0, 1, 0);

@@ -53,6 +53,17 @@ export const ELBOW_RIGHT = 0.2;
 /** The table's measurements (dm), for the data export. */
 export const TABLE = { pad: PAD, top: TOP, peg: PEG, touch: TOUCH };
 
+/**
+ * Where each athlete's free hand holds his peg: the peg's axis runs through
+ * the fist, `left` of the table's centre line towards his left and level
+ * with the midpoint between the elbows along the table, dm; `y`, the fist's
+ * centre (world). The fist sits with its top just under the peg's top — its
+ * centre FIST below it, half a fist's width and a little: an estimate, the
+ * rules only say he holds the peg.
+ */
+const FIST = 0.45;
+export const PEG_HOLD = { left: TOP.width / 2 - PEG.inset, y: PAD.top - PAD.height + PEG.height - FIST };
+
 /** The touch pad's slant from the line between the athletes, radians: the drawing's two corners 10 cm apart across. */
 export const TOUCH_SLANT = (() => {
   const { length: L, width: w } = TOUCH;

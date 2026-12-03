@@ -35,8 +35,9 @@ register(
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = (p) => pathToFileURL(join(root, 'armwrestling/src', p)).href;
-const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST, HIP, TRUNK_COM } = await import(src('render/rig.js'));
-const { TABLE, TOUCH_SLANT } = await import(src('render/stage.js'));
+const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST, HIP, TRUNK_COM, OTHER_SHOULDER } = await import(src('render/rig.js'));
+const { TABLE, TOUCH_SLANT, PEG_HOLD } = await import(src('render/stage.js'));
+const { FREE_JOINTS } = await import(src('data/peg.js'));
 const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
 const { MUSCLES } = await import(src('data/anatomy.js'));
 const { EXERCISES, RHYTHM, effort, phaseAt, poseAt } = await import(src('data/exercises.js'));
@@ -95,6 +96,12 @@ for (const [q, name] of [['turn', ['скрутка влево', 'скрутка 
     param('корпус', `TRUNK_ALONE.${q}${dir}`, TRUNK_ALONE[q][dir], 'Н·м', `максимум корпуса на тазу: ${name[i]} — одни мышцы корпуса, сидя, таз и плечи закреплены; без ног и руки на рукояти`, 'литература', 'Pan и др. 2025, 61 мужчина 24 лет, 73 кг, медианы', 'data/mechanics.js'),
   );
 }
+param('рукоятка', 'peg hold across', r(PEG_HOLD.left * 10, 1), 'см', 'ось штыря от центральной линии стола к левой руке спортсмена; вдоль стола — посередине между локтями', 'правило', WAF + ': штыри посередине коротких кромок', 'render/stage.js');
+param('рукоятка', 'peg hold height', r((PEG_HOLD.y - (TABLE.pad.top - TABLE.pad.height)) * 10, 1), 'см', 'центр кулака на штыре над столешницей: верх кулака чуть ниже верха штыря', 'оценка', 'правила говорят только, что рукоять держат', 'render/stage.js');
+param('рукоятка', 'other shoulder', OTHER_SHOULDER.toArray().map((x) => r(x * 10, 1)).join(' / '), 'см', 'центр левого плеча от центра правого (в системе груди): на нём висит свободная рука', 'оценка', 'стилизованная геометрия: где кончается нарисованная грудь', 'render/rig.js');
+param('рукоятка', 'free arm ranges', 'ротация плеча ±90°, горизонтальное отведение −120…+45°', '', 'диапазоны свободной руки шире, чем у рабочей в замке: с узкими (±60…70°) решатель сгибал кисть на 70°', 'оценка', 'нормы AAOS; ноль ротации плеча модели — около анатомической нейтрали', 'data/peg.js');
+param('рукоятка', 'free arm clearance', 'плечо 4,5 / предплечье 4 см', '', 'свободная рука — две капсулы, которые не входят в столешницу и валики и не опираются на них', 'оценка', 'радиусы кожи модели', 'data/peg.js');
+param('рукоятка', 'free arm maxima', 'как рабочей', '', 'максимумы свободной руки — те же, что у рабочей (у левой обычно чуть меньше)', 'допущение', '', 'data/peg.js');
 param('рука', 'elbow centre over pad', 2.8, 'см', 'от центра локтя до поверхности подушки', 'оценка', 'мягкие ткани под локтём', 'render/overlays.js');
 param('схватка', 'PAD_DISTANCE', r(M.PAD_DISTANCE * 10, 1), 'см', 'между центрами локтей вдоль стола', 'оценка', 'не измерено', 'data/match.js');
 param('схватка', 'PAD_LATERAL', r(M.PAD_LATERAL * 10, 1), 'см', 'между локтями поперёк стола: каждый локоть на внутренней части своей подушки, в 2 см вправо от центральной линии (правила задают подушки, а не место локтя на них); в центрах подушек было бы 15,2 см, и кисти в замке разгибались бы ~1° на см', 'оценка', 'не измерено — по видео', 'data/match.js');
@@ -298,6 +305,21 @@ const matchCols = [
     [`${who}_trunk_alone_limit_kg`, 'кг', 'то же как сила между кистями'],
     [`${who}_trunk_alone_link`, '', 'какой поворот корпуса сдался бы первым'],
   ]),
+  ...['me', 'opp'].flatMap((who) => [
+    [`${who}_peg_back_N`, 'Н', `${who === 'me' ? 'твоя' : 'его'} свободная рука на рукоятке: тянет к себе (− толкает от себя); выбрано, чтобы самое нагруженное из поворотов корпуса и суставов свободной руки было как можно легче; направление зависит от того, как рука держит штырь`],
+    [`${who}_peg_left_N`, 'Н', 'там же: тянет влево (− толкает вправо)'],
+    [`${who}_peg_down_N`, 'Н', 'там же: давит вниз (− тянет вверх)'],
+    [`${who}_peg_share`, 'доля', 'самое нагруженное звено корпуса с рукояткой (повороты корпуса к TRUNK_ALONE, суставы свободной руки к максимумам) при силе схватки'],
+    [`${who}_peg_first`, '', 'какое это звено'],
+    ...TRUNK_COORDS.map((q) => [`${who}_peg_trunk_${q}_Nm`, 'Н·м', `корпус на таз (${q}) с рукояткой: trunk_${q}_Nm плюс то, что даёт рукоятка через свободную руку`]),
+    [`${who}_peg_limit_N`, 'Н', 'масштаб нагрузки, на котором сдался бы корпус вместе со свободной рукой на рукоятке; сравнить с limit_' + who + '_N и trunk_alone_limit_N'],
+    [`${who}_peg_limit_kg`, 'кг', 'то же как сила между кистями'],
+    [`${who}_peg_limit_link`, '', 'что сдалось бы первым: поворот корпуса или сустав свободной руки'],
+    ...FREE_JOINTS.map((k) => [`${who}_peg_arm_${k}_deg`, '°', `поза свободной руки на рукоятке: ${k} (как у рабочей руки)`]),
+    [`${who}_peg_gap_mm`, 'мм', 'насколько кулак не дотянулся до своего места на штыре'],
+    [`${who}_peg_tilt_deg`, '°', 'ось кулака к оси штыря'],
+    [`${who}_peg_sink_mm`, 'мм', 'насколько свободная рука ещё входит в столешницу или валик (решатель держит её снаружи)'],
+  ]),
   ...ids.map((id) => [`me_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на твоё звено ${id} в момент срыва`]),
   ...ids.map((id) => [`me_share_${id}`, 'доля', `то же как доля твоего максимума`]),
   ...ids.map((id) => [`opp_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на звено ${id} соперника`]),
@@ -373,6 +395,25 @@ const row = (settings, meta) => {
     ...['me', 'opp'].flatMap((who) => {
       const t = res.trunk[who];
       return [...TRUNK_COORDS.map((q) => r(t.alone[q], 4)), r(t.aloneLimit.newtons, 2), r(t.aloneLimit.kg, 2), t.aloneLimit.link ?? ''];
+    }),
+    ...['me', 'opp'].flatMap((who) => {
+      const p = res.trunk[who].peg;
+      const first = Object.entries(p.shares).reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+      return [
+        r(p.hand.back, 1),
+        r(p.hand.left, 1),
+        r(p.hand.down, 1),
+        r(p.share, 4),
+        first,
+        ...TRUNK_COORDS.map((q) => r(p.loads[q], 2)),
+        r(p.limit.newtons, 2),
+        r(p.limit.kg, 2),
+        p.limit.link ?? '',
+        ...FREE_JOINTS.map((k) => r(p.pose[k] * DEG, 1)),
+        r(p.gap * 100, 2),
+        r(p.tilt * DEG, 1),
+        r(p.sink * 100, 2),
+      ];
     }),
     ...ids.map((id) => link(res.me, id, 'torque')),
     ...ids.map((id) => link(res.me, id, 'share')),

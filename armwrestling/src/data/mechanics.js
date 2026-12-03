@@ -15,7 +15,8 @@
  * metres — so their generalised force comes out in newtons). The elbow sits on
  * its pad: the arm's joints never move it, the shoulder and the body do, and
  * the pad pushes back there (padLinks). The trunk's turns about the hips
- * (TRUNK_COORDS) are reported apart (trunkLoads) and decide nothing yet.
+ * (TRUNK_COORDS) are reported apart (trunkLoads), with the free hand on its
+ * peg as a second support (peg.js), and decide nothing yet.
  */
 
 import * as THREE from 'three';
@@ -124,6 +125,18 @@ export function jointDemands(rig, pose, resist, newtons, capacities) {
 /** How the elbow moves per unit of each coordinate that moves it (world, rig units). */
 export function elbowMotion(rig, pose, coords = PADDED) {
   return pointMotion(rig, pose, (r) => r.forearm.getWorldPosition(new THREE.Vector3()), coords);
+}
+
+/**
+ * How a world point carried by the chest (the torso's frame, as the other
+ * shoulder and the arm hanging from it are) moves per unit of each trunk turn,
+ * the body's hold on the shoulder kept: world dm per radian.
+ */
+export function chestMotion(rig, pose, point) {
+  pose = rig.withBody(pose);
+  rig.update(pose);
+  const local = rig.torso.worldToLocal(point.clone());
+  return pointMotion(rig, pose, (r) => r.torso.localToWorld(local.clone()), TRUNK_COORDS);
 }
 
 /** How a point the rig gives (`where(rig)`, world) moves per unit of each coordinate. */

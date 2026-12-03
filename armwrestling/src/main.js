@@ -27,6 +27,7 @@ import {
   profileCaps,
 } from './data/match.js';
 import { STARTS, framesReached, posesAt, simulateBout, traceAt, yieldAt } from './data/bout.js';
+import { FreeArm, pegSites } from './data/peg.js';
 import { createMatchPanel } from './matchPanel.js';
 import { createMaximaPanel } from './maxima.js';
 import { createDrawer } from './drawer.js';
@@ -34,7 +35,7 @@ import { gainInTest } from './data/tests.js';
 import { CameraRig, VIEWS } from './render/camera.js';
 import { MuscleSystem } from './render/muscles.js';
 import { Overlays } from './render/overlays.js';
-import { Rig } from './render/rig.js';
+import { OTHER_SHOULDER, Rig } from './render/rig.js';
 import { createStage, groundUnder } from './render/stage.js';
 import { graspEachOther } from './render/grasp.js';
 import { telegram } from './telegram.js';
@@ -89,7 +90,8 @@ const oppMirror = new THREE.Group();
 oppMirror.scale.x = -1;
 oppOuter.add(oppMirror);
 scene.add(oppOuter);
-const oppRig = new Rig({ tone: { bone: 0xe9c29a, skin: 0xffa860 } });
+const OPP_TONE = { bone: 0xe9c29a, skin: 0xffa860 };
+const oppRig = new Rig({ tone: OPP_TONE });
 oppMirror.add(oppRig.root);
 oppOuter.updateMatrixWorld(true);
 const oppMuscles = new MuscleSystem(oppRig, MUSCLES, time);
@@ -98,6 +100,30 @@ oppMuscles.captureRest();
 oppOuter.visible = false;
 oppMuscles.group.visible = false;
 const solver = new MatchSolver();
+
+/**
+ * Each one's other hand on his peg (data/peg.js), drawn in the match only:
+ * the rig without the mirror is a left arm, its chest hidden (the working
+ * rig draws it). In the lock it is the arm the solve hung there; in breaks
+ * and bouts a probe arm follows the shoulder, solved from where it was, and
+ * the drawn one copies its pose.
+ */
+function freeArm(outer, tone) {
+  const look = new Rig({ tone });
+  look.torso.visible = false;
+  look.setLayer('gear', false);
+  outer.add(look.root);
+  return { solver: new FreeArm(outer), look, pose: undefined };
+}
+const freeMe = freeArm(scene);
+const freeOpp = freeArm(oppOuter, OPP_TONE);
+freeMe.look.root.visible = false;
+function placeFree(free, r, site, solved) {
+  const held = solved ?? free.solver.hold(r.torso.localToWorld(OTHER_SHOULDER.clone()), r.size, site, free.pose);
+  free.pose = held.pose;
+  free.look.root.position.copy(held.root);
+  free.look.update(held.pose);
+}
 
 const view = new CameraRig(canvas);
 const overlays = new Overlays(scene, rig, document.getElementById('labels'), { ground: (x, z) => groundUnder(table, x, z) });
@@ -278,6 +304,7 @@ function enterMatch() {
   ui.setMatchMode(true);
   matchPanel.hidden = false;
   oppOuter.visible = true;
+  freeMe.look.root.visible = true;
   oppMuscles.group.visible = state.layers.muscles;
   rig.setLayer('gear', false);
   oppRig.setLayer('gear', false);
@@ -300,6 +327,7 @@ function leaveMatch() {
   ui.setMatchMode(false);
   matchPanel.hidden = true;
   oppOuter.visible = false;
+  freeMe.look.root.visible = false;
   oppMuscles.group.visible = false;
   rig.setLayer('gear', true);
   overlays.setMatch(null);
@@ -347,6 +375,8 @@ function applySizes() {
   }
   ghost.setSize(state.size.me ?? {});
   probe.setSize(state.size.me ?? {});
+  freeMe.look.setSize(state.size.me ?? {});
+  freeOpp.look.setSize(oppSize() ?? {});
 }
 
 /** Solve the lock-up and show it; `sweeps` also redraws the grip curves (a few dozen solves). */
@@ -364,7 +394,9 @@ function solveMatch(sweeps = false) {
   m.oppActs = activationsFromDemands(result.opp, result.poses.opp, LEVERAGE, { thumb: result.zones.thumbShare.opp });
   muscles.update(state.acts);
   oppMuscles.update(m.oppActs);
-  overlays.setMatch({ contact: result.contact.clone(), fMe: result.efforts.me.F, fOpp: result.efforts.opp.F, oppRig, pads: result.pads });
+  // What each free hand does to its peg: the peg's push on it, reversed.
+  const pegs = result.trunk && { me: result.trunk.me.peg.force.clone().negate(), opp: result.trunk.opp.peg.force.clone().negate() };
+  overlays.setMatch({ contact: result.contact.clone(), fMe: result.efforts.me.F, fOpp: result.efforts.opp.F, oppRig, pads: result.pads, pegs, free: [freeMe.look, freeOpp.look] });
   showZones();
   matchPanel.render(result);
   // The verdict rests on the contested direction being an even mix of the two intents; show what 40/60 does.
@@ -386,6 +418,11 @@ function showLock(poseMe, poseOpp, result, { grasp = true, digits = null } = {})
   oppOuter.position.copy(result.offset);
   oppOuter.updateMatrixWorld(true);
   oppRig.update(poseOpp);
+  // The lock as solved: its free arms are in the result (not when a sweep skipped the trunk).
+  const lock = poseMe === result.poses.meRad && result.trunk;
+  const sites = pegSites(result.offset);
+  placeFree(freeMe, rig, sites.me, lock ? result.trunk.me.peg : null);
+  placeFree(freeOpp, oppRig, sites.opp, lock ? result.trunk.opp.peg : null);
   if (digits) {
     _digits(rig, digits.me);
     _digits(oppRig, digits.opp);
@@ -683,8 +720,7 @@ function setLayer(id, visible) {
     oppMuscles.group.visible = visible && state.match.on;
   } else if (id === 'vectors') overlays.setVisible(visible);
   else {
-    rig.setLayer(id, visible);
-    oppRig.setLayer(id, visible);
+    for (const r of [rig, oppRig, freeMe.look, freeOpp.look]) r.setLayer(id, visible);
   }
   telegram.haptic('select');
 }
@@ -880,7 +916,7 @@ function frame(now) {
 
 // `?debug` exposes the internals in the console.
 if (new URLSearchParams(location.search).has('debug')) {
-  window.armlab = { THREE, rig, ghost, probe, oppRig, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBout, solveMatch, checkVersion };
+  window.armlab = { THREE, rig, ghost, probe, oppRig, freeMe, freeOpp, solver, muscles, oppMuscles, overlays, view, state, renderer, scene, playBout, solveMatch, checkVersion };
 }
 
 layout();

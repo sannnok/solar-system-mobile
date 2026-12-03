@@ -26,6 +26,32 @@ function trunkText({ me, opp }) {
   return `Корпус на тазу (с весом тела, в вердикт пока не входит): скрутка ${pair('turn')}, наклон вбок ${pair('bend')}, вперёд-назад ${pair('lean')} Н·м.`;
 }
 
+/**
+ * The free hand on its peg (data/peg.js), a report like the trunk's: what
+ * each one's hand does to his peg — the two largest parts, in kg — and the
+ * grip force at which the trunk, helped by it, would give out (without it in
+ * brackets). Which way the hand pulls depends on how the model holds the peg.
+ */
+function pegText({ me, opp }, kg) {
+  const parts = (h) => {
+    const list = [
+      [h.back, 'к себе', 'от себя'],
+      [h.left, 'влево', 'вправо'],
+      [h.down, 'вниз', 'вверх'],
+    ]
+      .map(([v, plus, minus]) => [Math.abs(v) / 9.81, v > 0 ? plus : minus])
+      .filter(([v]) => v >= 1)
+      .sort((a, b) => b[0] - a[0])
+      .slice(0, 2);
+    return list.length ? list.map(([v, word]) => `${word} ${Math.round(v)}`).join(', ') + ' кг' : 'почти без усилия';
+  };
+  const k = (t) => Math.round(t.kg);
+  return (
+    `Свободная рука на рукоятке: ты — ${parts(me.peg.hand)}, он — ${parts(opp.peg.hand)}. ` +
+    `С ней корпус выдержит ${k(me.peg.limit)}/${k(opp.peg.limit)} кг на захвате (без неё ${k(me.aloneLimit)}/${k(opp.aloneLimit)}), схватка — ${Math.round(kg)} кг.`
+  );
+}
+
 /** A native select: compact on a phone, and Telegram shows the system picker. */
 function picker(select, items, active, onPick) {
   select.replaceChildren(
@@ -354,7 +380,7 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
         `Ты/он. Хват: ладонь ${n(z.palm)} · ${fingers} · большие ${n(z.thumbs)} кг. ` +
         `Локоть в подушку ${n(Math.max(0, pads.me.y))}/${n(Math.max(0, pads.opp.y))} кг. ` +
         `Плечевая кость: кручение ${nm(bone.me.torsion)}/${nm(bone.opp.torsion)}, изгиб ${nm(bone.me.bending)}/${nm(bone.opp.bending)} Н·м.` +
-        (result.trunk ? ` ${trunkText(result.trunk)}` : '');
+        (result.trunk ? ` ${trunkText(result.trunk)} ${pegText(result.trunk, result.kg)}` : '');
     },
 
     /**

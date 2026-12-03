@@ -8,6 +8,7 @@
  */
 
 const EPS = 1e-11;
+const PIVOT = 1e-9;
 
 export function linprog(c, A, b, { maxIter = 400 } = {}) {
   const m = A.length;
@@ -57,8 +58,10 @@ export function linprog(c, A, b, { maxIter = 400 } = {}) {
       let best = Infinity;
       for (let i = 0; i < m; i++) {
         const a = T[i][enter];
-        if (a <= 1e-12) continue;
-        const ratio = T[i][N] / a;
+        // A pivot this small would blow the tableau up; a right-hand side a
+        // rounding error below zero is zero.
+        if (a <= PIVOT) continue;
+        const ratio = Math.max(0, T[i][N]) / a;
         if (ratio < best - 1e-12 || (ratio <= best + 1e-12 && leave >= 0 && basis[i] < basis[leave])) {
           best = ratio;
           leave = i;

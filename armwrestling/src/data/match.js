@@ -46,6 +46,8 @@ import { ELBOW_RIGHT, tableLayout, touchPadFromElbow } from '../render/stage.js'
 import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, trunkAlone, trunkLoads, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
+import { leastSquares } from './lsq.js';
+import { FreeArm, pegLimit, pegLinks, pegSites } from './peg.js';
 
 export const PAD_DISTANCE = 3.2; // dm, elbow to elbow along the table
 /**
@@ -330,46 +332,13 @@ const DRIVE = 2.2; // dm the winner drives the lock through the break
 // The winner drives with the arm and keeps his wrist: elbow and shoulder give, the hand does not.
 const DRIVING = { pron: 1.5, flex: 1.5, dev: 1.5, elbow: 0.25, ir: 0.25, sflex: 0.4, hadd: 0.4 };
 
-/**
- * Damped least squares (Levenberg–Marquardt) with a finite-difference
- * Jacobian. `residual(x)` must leave the rigs posed at x.
- */
-function leastSquares(x0, residual, iterations = 40) {
-  let x = [...x0];
-  let r = residual(x);
-  let lambda = 1e-2;
-  const norm = (v) => v.reduce((a, b) => a + b * b, 0);
-  for (let iter = 0; iter < iterations; iter++) {
-    const J = r.map(() => new Array(x.length).fill(0));
-    x.forEach((_, j) => {
-      const xp = [...x];
-      xp[j] += 1e-4;
-      const rp = residual(xp);
-      rp.forEach((v, i) => (J[i][j] = (v - r[i]) / 1e-4));
-    });
-    const A = x.map((_, a) => x.map((_, b) => J.reduce((s, row) => s + row[a] * row[b], 0) + (a === b ? lambda : 0)));
-    const g = x.map((_, a) => -J.reduce((s, row, i) => s + row[a] * r[i], 0));
-    const delta = solveLinear(A, g);
-    const next = x.map((v, i) => v + delta[i]);
-    const rn = residual(next);
-    if (norm(rn) < norm(r)) {
-      x = next;
-      r = rn;
-      lambda *= 0.3;
-      if (Math.hypot(...delta) < 1e-6) break;
-    } else {
-      lambda *= 10;
-      if (lambda > 1e8) break;
-    }
-  }
-  residual(x); // leave the rigs at the accepted point
-  return x;
-}
-
 export class MatchSolver {
   constructor() {
     this.me = place(false);
     this.opp = place(true);
+    // Each one's other arm, on his peg (peg.js): only for the trunk's report.
+    this.me.free = new FreeArm(this.me.outer);
+    this.opp.free = new FreeArm(this.opp.outer);
   }
 
   #point(side, pose, at) {
@@ -672,17 +641,51 @@ export class MatchSolver {
       // a share of the trunk's own maxima, and the contact force (kg) at which
       // the trunk alone would give out. A report: the trunk's turns are not
       // links yet. Only for the settled lock.
-      trunk: trunk ? this.#trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp) : null,
+      trunk: trunk ? this.#trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp, capsMe, capsOpp) : null,
     };
   }
 
-  #trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp) {
-    const side = (who, pose, sign, pad) => {
+  #trunks(poseMe, poseOpp, bear, W, s, padMe, padOpp, capsMe, capsOpp) {
+    const kg = (scale) => (scale * W.F.length()) / G;
+    // The table sits centred between the elbows; the pegs stand midway along it.
+    const sites = pegSites(this.opp.outer.position);
+    // `sign`: which way W acts on him, and which way his left and forward point (+1 me, −1 him).
+    const side = (who, pose, sign, pad, caps) => {
       const loads = trunkLoads(this[who].rig, pose, bear[who], W.F.clone().multiplyScalar(sign * s), W.M.clone().multiplyScalar(sign * s), pad.R.clone().multiplyScalar(s));
       const { scale, link } = trunkAlone(loads, s);
-      return { ...loads, aloneLimit: { newtons: scale, kg: (scale * W.F.length()) / G, link } };
+      return { ...loads, aloneLimit: { newtons: scale, kg: kg(scale), link }, peg: this.#peg(who, pose, sign, loads, s, caps, sites[who], kg) };
     };
-    return { me: side('me', poseMe, 1, padMe), opp: side('opp', poseOpp, -1, padOpp) };
+    return { me: side('me', poseMe, 1, padMe, capsMe), opp: side('opp', poseOpp, -1, padOpp, capsOpp) };
+  }
+
+  /**
+   * The free hand on its peg as the trunk's second support (peg.js): where
+   * the arm holds it, the peg's push on the hand (`force`, N, world) and what
+   * the hand does to the peg in his own frame (`hand`: towards himself, to
+   * his left, down, N), every link's load and share with it — the trunk's
+   * turns (N·m, the peg's part added) and the free arm's joints — and the
+   * contact force at which the trunk with the peg would give out.
+   */
+  #peg(who, pose, sign, loads, s, caps, site, kg) {
+    const reach = this[who].free.reach(this[who].rig, pose, site);
+    const held = pegLinks(loads, reach, caps);
+    const limit = pegLimit(loads, s, reach, caps);
+    const hand = held.P.clone().negate();
+    return {
+      at: reach.at,
+      shoulder: reach.shoulder,
+      root: reach.root,
+      pose: reach.pose,
+      gap: reach.gap,
+      tilt: reach.tilt,
+      sink: reach.sink,
+      force: held.P,
+      hand: { back: -sign * hand.z, left: sign * hand.x, down: -hand.y },
+      loads: held.loads,
+      shares: held.shares,
+      share: held.share,
+      limit: { newtons: limit.scale, kg: kg(limit.scale), link: limit.link },
+    };
   }
 
   /**
@@ -973,28 +976,6 @@ export const MODEL = {
   lock: { STIFF, GAP, FACE, TURN, GOAL, LIMITS, LIMIT },
   breakdown: { YIELD, YIELD_BODY, DRIVE, DRIVING },
 };
-
-/** Gaussian elimination with partial pivoting for the small normal equations. */
-function solveLinear(A, b) {
-  const n = b.length;
-  const M = A.map((row, i) => [...row, b[i]]);
-  for (let c = 0; c < n; c++) {
-    let p = c;
-    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
-    [M[c], M[p]] = [M[p], M[c]];
-    for (let r = c + 1; r < n; r++) {
-      const f = M[r][c] / M[c][c];
-      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
-    }
-  }
-  const x = new Array(n).fill(0);
-  for (let r = n - 1; r >= 0; r--) {
-    let sum = M[r][n];
-    for (let k = r + 1; k < n; k++) sum -= M[r][k] * x[k];
-    x[r] = sum / M[r][r];
-  }
-  return x;
-}
 
 /**
  * Muscle effort from link demands: each muscle works as hard as the hardest

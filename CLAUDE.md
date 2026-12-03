@@ -75,6 +75,30 @@ UI text is in Russian, and so is the conversation with the user.
     trunk's muscles alone. `trunkAlone` gives the load scale at which they
     would give out (`trunk.*.aloneLimit`). Not a link: without the peg hand
     the twist would decide most side and press bouts (see below).
+- `data/peg.js`, the free hand on its peg (`trunk.*.peg`, a report):
+  - The arm is the rig unmirrored (a left arm), hung from `OTHER_SHOULDER`
+    (torso frame, 29 cm across) at the working arm's size; its fist closes on
+    the peg like `HANDLE` (peg axis through the fist, thumb up) at `PEG_HOLD`
+    (stage.js: 4.5 cm under the peg's top). `FreeArm.hold` is LM in `lsq.js`
+    (moved out of match.js): fist on the point, axis along the peg, pulled to
+    `REST` with `STIFF` (the wrist stiffest), `FREE_LIMITS`, and kept clear of
+    the tabletop and both touch pads (`pegSites(offset)`: the table centred
+    between the elbows; the arm two capsules; it does not lean on them).
+  - It starts from `START` (elbow by the near corner, forearm forward, wrist
+    straight); from `REST` it stalled in bent-wrist poses. The lint checks no
+    random start does better. The shoulder ranges are anatomical (ir ±90,
+    hadd −120..45): narrower ones bent the wrist 70°.
+  - Statics: P (the peg's push on the hand) is chosen like the pad's R by an
+    LP (`pegLinks`: min max share of the trunk turns, TRUNK_ALONE, and the
+    free joints at the athlete's own maxima); `pegLimit` is the contested
+    load at which the trunk with the peg gives out. `chestMotion` carries P
+    to the turns. The lint checks the loads against r × P.
+  - main.js draws both free arms (torso hidden; in the lock the solved pose,
+    in breaks and bouts a probe follows the shoulder warm-started); overlays
+    draw the hand's push on the peg from the fist.
+- `data/lp.js`: pivots below 1e−9 are skipped and a right-hand side a rounding
+  error below zero is zero. With 1e−12 the tableau blew up and returned an
+  infeasible point (117 of 4992 export rows of the muscle model were wrong).
 - `data/match.js`. The opponent is the same rig turned 180° about the vertical,
   not mirrored.
   - The grip is a lock: the hands meet web to web (thumb crotch on thumb
@@ -225,7 +249,8 @@ UI text is in Russian, and so is the conversation with the user.
   the top roll loads the hooker's fingers about three times as hard.
 - The grip slips only with strong arms on a grip on the fingers: for the lower
   hand once it is 3 cm lower, and for the hooker against a top roll.
-- The muscle model agrees on the winner in 86% of the export, but not where the
+- The muscle model agrees on the winner in 87% of the export (86% before the
+  LP pivot fix), but not where the
   top is involved: hook vs top +10% by actions, −20% by muscles (shared FCR for
   cupping and lifting about −17 points, moment arms by pose −13). Cupping and
   lifting together reach 83% of the box of the two maxima. Robust to priors and
@@ -242,14 +267,21 @@ UI text is in Russian, and so is the conversation with the user.
 - The trunk alone (literature maxima, no legs, no peg hand) would give out
   first, nearly always by twist: typical arms 0% of my hook/top, 21% side,
   63% press; trained 26–100%; the winner would change in 3–21% (typical) and
-  8–54% (trained). Not in the verdict: the peg hand turns the chest directly,
-  past the lumbar spine, so it must be modelled first (a second support,
-  chosen like the pad, limited by the free arm).
+  8–54% (trained). With the peg hand it never does (0 of 4992, both
+  athletes; least margin ×1.1, trained press, whose shoulders are typical),
+  so it stays out of the verdict. That held with the earlier, wrong free-arm
+  pose (elbow 4 cm inside the tabletop) too.
+- The peg hand pushes away from himself in hook, top and side (66/67/58 N
+  medians, never towards) — it props the upper body's forward lean — and to
+  his right in the press (68 N, 99%). The press's towards/away (97% towards
+  with the wrong pose, 51% now) and the side's right (100% → 79%) depend on
+  the free arm's pose: hypotheses for video.
 - Open, needs video: turning the lock into deep supination hurts the hook. At
   typical maxima, a deep grip helps the top rather than the hook, the reverse of
   what practitioners say. The finger hold shares (100/50/30%), the pinch (a
   quarter of the grip), the contact width, pad friction and the trunk maxima are
-  estimates. Legs and the peg hand are folded into one trunk link.
+  estimates. In the verdict, legs and the peg hand are folded into one trunk
+  link (`body*`); the peg hand's own report rests on an estimated free-arm pose.
 
 ## Next, as agreed with the user
 
@@ -262,4 +294,6 @@ UI text is in Russian, and so is the conversation with the user.
    - reminders.
    The bot token goes into the Render environment, never into chat.
 3. Calibration from 3–5 videos of real matches, filmed from above and the side.
-4. Small items: Render autodeploy access, and merging to the default branch.
+4. The trunk, continued: step 4, a break driven with the body; step 5,
+   visuals. Legs are still not modelled.
+5. Small items: Render autodeploy access, and merging to the default branch.

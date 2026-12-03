@@ -534,6 +534,187 @@ expect(
   `${hipArms} рук, расхождение до ${(worstHip * 100).toExponential(1)}%; скрутка ${span('turn')}, вбок ${span('bend')}, вперёд ${span('lean')} Н·м`,
 );
 
+// ── the free hand on its peg (armwrestling/src/data/peg.js): a second support for the trunk ──
+// The other arm is the rig unmirrored, hung from the other shoulder with its fist on the drawn
+// peg. The peg's push P on the hand is chosen like the pad's (min–max over the trunk's turns and
+// the free arm's joints); it reaches the hips through the chest.
+console.log('\nРукоятка: свободная рука как вторая опора корпуса');
+const { FREE_JOINTS, FREE_LIMITS, pegLimit, pegLinks, pegSites } = await import('../armwrestling/src/data/peg.js');
+const { PEG_HOLD, TABLE, tableLayout } = await import('../armwrestling/src/render/stage.js');
+const { PAD_DISTANCE: PEG_PD, PAD_LATERAL: PEG_PL } = await import('../armwrestling/src/data/match.js');
+const { ACTIONS: ACTION_LIST } = await import('../armwrestling/src/data/strength.js');
+const DEGREE = Math.PI / 180;
+let worstReach = 0;
+let worstTilt = 0;
+let worstSink = 0;
+let inRange = true;
+let worstPegNE = 0;
+let pegArms = 0;
+let pegNoWorse = true;
+const pegRatio = { typical: Infinity, trained: Infinity };
+const aloneRatio = { typical: Infinity, trained: Infinity };
+const hands = {};
+for (const [capsName, caps] of [['typical', TYPICAL], ['trained', STRONG]]) {
+  for (const a of TECHNIQUES) {
+    for (const b of TECHNIQUES) {
+      const res = match(a.id, b.id, {}, caps);
+      for (const [side, sign] of [['me', 1], ['opp', -1]]) {
+        const p = res.trunk[side].peg;
+        const t = res.trunk[side];
+        const s = side === 'me' ? res.sMe : res.sOpp;
+        pegRatio[capsName] = Math.min(pegRatio[capsName], p.limit.newtons / s);
+        aloneRatio[capsName] = Math.min(aloneRatio[capsName], t.aloneLimit.newtons / s);
+        // With the peg, the most loaded link is never above the trunk alone's (P = 0 is a choice).
+        if (p.share > Math.max(...TRUNK_TURNS.map((q) => t.alone[q])) + 1e-9 || p.limit.newtons < t.aloneLimit.newtons * (1 - 1e-9)) pegNoWorse = false;
+        if (capsName !== 'typical') continue;
+        if (side === 'me') hands[`${a.id}.${b.id}`] = p.hand;
+        worstReach = Math.max(worstReach, p.gap);
+        worstTilt = Math.max(worstTilt, p.tilt);
+        worstSink = Math.max(worstSink, p.sink);
+        for (const k of FREE_JOINTS) if (p.pose[k] < FREE_LIMITS[k][0] - 1e-6 || p.pose[k] > FREE_LIMITS[k][1] + 1e-6) inRange = false;
+        // Newton–Euler: the peg's part of each trunk turn is ω·((fist − hips) × P), and each free
+        // joint's load is ω·((fist − joint centre) × P), ω read off the hand's rotation.
+        const rig = solver[side].rig;
+        const still = { ...rig.withBody(res.poses[`${side}Rad`]), turn: 0, bend: 0, lean: 0 };
+        rig.update(still);
+        const hip = rig.root.localToWorld(SHOULDER_REST.clone().add(HIP));
+        const scale = Math.max(1, ...Object.values(p.loads).map(Math.abs));
+        for (const q of TRUNK_TURNS) {
+          const w = omegaOf(rig, still, q);
+          const viaHips = w.dot(p.at.clone().sub(hip).multiplyScalar(0.1).cross(p.force));
+          worstPegNE = Math.max(worstPegNE, Math.abs(p.loads[q] - t.total[q] - viaHips) / scale);
+        }
+        const arm = solver[side].free.rig;
+        arm.update(p.pose);
+        const centres = {
+          radial: arm.forearm.localToWorld(RADIAL_HEAD.clone()),
+          wrist: arm.hand.getWorldPosition(new THREE.Vector3()),
+          elbow: arm.forearm.getWorldPosition(new THREE.Vector3()),
+          shoulder: arm.upper.getWorldPosition(new THREE.Vector3()),
+        };
+        for (const k of FREE_JOINTS) {
+          const w = omegaOf(arm, p.pose, k);
+          const tau = w.dot(p.at.clone().sub(centres[CENTRE[k]]).multiplyScalar(0.1).cross(p.force));
+          worstPegNE = Math.max(worstPegNE, Math.abs(p.loads[k] - tau) / scale);
+        }
+        pegArms++;
+      }
+    }
+  }
+}
+// The fist is on the peg the table draws: midway along its short edge, under its top.
+const drawn = tableLayout(PEG_PD, PEG_PL);
+const plain = versus('hook', 'hook').trunk.me.peg;
+const drawnPeg = new THREE.Vector3(drawn.cx + (TABLE.top.width / 2 - TABLE.peg.inset), PEG_HOLD.y, drawn.centre);
+const onPeg = plain.at.distanceTo(drawnPeg) < 0.01 && PEG_HOLD.y > drawn.top + 0.3 && PEG_HOLD.y < drawn.top + TABLE.peg.height - 0.3;
+expect(
+  onPeg && worstReach < 0.01 && worstTilt < 10 * DEGREE && worstSink < 0.01 && inRange,
+  'Свободная рука висит с другого плеча и держит нарисованный штырь: кулак на нём, ось кулака вдоль штыря, суставы в своих пределах; рука не проходит сквозь столешницу и валики',
+  `кулак не дотянулся до ${(worstReach * 100).toFixed(2)} мм, ось наклонена до ${(worstTilt / DEGREE).toFixed(1)}°, рука в столе или валике до ${(worstSink * 100).toFixed(2)} мм`,
+);
+// The hold is the pose the solve is after, not where it stalled: no start within the ranges finds a better one.
+{
+  const { FreeArm } = await import('../armwrestling/src/data/peg.js');
+  const { OTHER_SHOULDER } = await import('../armwrestling/src/render/rig.js');
+  let s2 = 5;
+  const r2 = () => (s2 = (s2 * 1103515245 + 12345) % 2147483648) / 2147483648;
+  let better = 0;
+  let starts = 0;
+  for (const [x, y] of [['hook', 'top'], ['press', 'side'], ['side', 'press']]) {
+    const res = versus(x, y);
+    for (const side of ['me', 'opp']) {
+      const rig = solver[side].rig;
+      rig.update(rig.withBody(res.poses[`${side}Rad`]));
+      const shoulder = rig.torso.localToWorld(OTHER_SHOULDER.clone());
+      const site = pegSites(solver.opp.outer.position)[side];
+      const probeArm = new FreeArm(solver[side].outer);
+      const held = probeArm.hold(shoulder, rig.size, site);
+      for (let i = 0; i < 25; i++, starts++) {
+        const from = Object.fromEntries(FREE_JOINTS.map((k) => [k, FREE_LIMITS[k][0] + r2() * (FREE_LIMITS[k][1] - FREE_LIMITS[k][0])]));
+        better = Math.max(better, held.cost - probeArm.hold(shoulder, rig.size, site, from).cost);
+      }
+      solver[side].outer.remove(probeArm.rig.root);
+    }
+  }
+  expect(
+    better < 0.02,
+    'Хватка свободной руки — лучшая для её цены, а не застрявшая: из случайных стартов в пределах суставов решатель не находит позы лучше',
+    `${starts} стартов, выигрыш до ${better.toFixed(4)}`,
+  );
+}
+expect(
+  worstPegNE < 1e-3,
+  'Рукоятка: её доля на тазу и моменты в суставах свободной руки совпадают с моментами силы рукоятки относительно таза и центров суставов',
+  `${pegArms} рук, расхождение до ${(worstPegNE * 100).toExponential(1)}%`,
+);
+// The choice of P is a real optimum: no P found by a seeded search loads the worst link less.
+let seed = 7;
+const rand = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5;
+let worstOpt = 0;
+let limitAt = 0;
+let deadArm = 0;
+for (const [x, y] of [['top', 'side'], ['press', 'press'], ['hook', 'top']]) {
+  const res = versus(x, y);
+  const t = res.trunk.me;
+  const reach = solver.me.free.reach(solver.me.rig, res.poses.meRad, pegSites(solver.opp.outer.position).me);
+  const held = pegLinks(t, reach, TYPICAL);
+  const worst = (P) => {
+    let most = 0;
+    for (const q of TRUNK_TURNS) {
+      const load = t.total[q] + reach.chest[q].clone().multiplyScalar(0.1).dot(P);
+      most = Math.max(most, Math.abs(load) / TRUNK_ALONE[q][load > 0 ? '-' : '+']);
+    }
+    for (const k of FREE_JOINTS) {
+      const load = reach.motion[k].v.clone().multiplyScalar(0.1).dot(P);
+      const action = (sign) => ACTION_LIST.find((d) => d.joint === k && d.sign === sign);
+      most = Math.max(most, Math.abs(load) / TYPICAL[action(load > 0 ? -1 : 1).id]);
+    }
+    return most;
+  };
+  let best = held.P.clone();
+  let bestValue = worst(best);
+  for (let i = 0; i < 4000; i++) {
+    const P = new THREE.Vector3(rand(), rand(), rand()).multiplyScalar(800);
+    const v = worst(P);
+    if (v < bestValue) [best, bestValue] = [P, v];
+  }
+  for (let step = 40; step > 0.01; step /= 2) {
+    for (let i = 0; i < 60; i++) {
+      const P = best.clone().add(new THREE.Vector3(rand(), rand(), rand()).multiplyScalar(step));
+      const v = worst(P);
+      if (v < bestValue) [best, bestValue] = [P, v];
+    }
+  }
+  worstOpt = Math.max(worstOpt, held.share - bestValue);
+  // At its limit the trunk with the peg is exactly at its first link's maximum…
+  const limit = pegLimit(t, res.newtons, reach, TYPICAL);
+  const k = limit.scale / res.newtons;
+  const atLimit = pegLinks({ ...t, total: Object.fromEntries(TRUNK_TURNS.map((q) => [q, t.weight[q] + t.arm[q] * k])) }, reach, TYPICAL);
+  limitAt = Math.max(limitAt, Math.abs(atLimit.share - 1));
+  // …and a free arm with no strength leaves the trunk alone.
+  const weak = Object.fromEntries(Object.keys(TYPICAL).map((id) => [id, 0]));
+  deadArm = Math.max(deadArm, Math.abs(pegLimit(t, res.newtons, reach, weak).scale / t.aloneLimit.newtons - 1));
+}
+expect(
+  worstOpt < 1e-6 && limitAt < 1e-6 && deadArm < 1e-6 && pegNoWorse,
+  'Сила на рукоятке — настоящий оптимум: поиск не находит выбора легче; на своём пределе первое звено ровно на максимуме; рукоятка никогда не хуже одного корпуса, а без силы свободной руки даёт ровно его',
+  `выигрыш поиска ${worstOpt.toExponential(1)}, у предела ${limitAt.toExponential(1)}, без силы руки ${deadArm.toExponential(1)}`,
+);
+expect(
+  pegRatio.typical > 2 && pegRatio.trained > 1.2,
+  'С рукояткой корпус держит больше руки во всех парах техник — и у типичной руки, и у тренированной',
+  `предел корпуса с рукояткой к пределу руки не меньше ×${pegRatio.typical.toFixed(2)} (типичные), ×${pegRatio.trained.toFixed(2)} (тренированные); один корпус — ×${aloneRatio.typical.toFixed(2)} и ×${aloneRatio.trained.toFixed(2)}`,
+);
+// Only the signs that held when the arm's posture was corrected (it used to sink into the
+// table): the press's pull towards himself or away and the side's right or left did not.
+const pressRight = TECHNIQUES.every((b) => hands[`press.${b.id}`].left < 0);
+const propped = ['hook', 'top', 'side'].every((a) => TECHNIQUES.every((b) => hands[`${a}.${b.id}`].back < 0));
+expect(
+  pressRight && propped,
+  'При этой хватке рукоятки (оценка) свободная рука в крюке, верхе и боковом толкает её от себя — подпирает наклон корпуса вперёд, — а в прессе толкает вправо',
+  `крюк/крюк: от себя ${(-hands['hook.hook'].back).toFixed(0)} Н; боковое/боковое: от себя ${(-hands['side.side'].back).toFixed(0)} Н; пресс/пресс: вправо ${(-hands['press.press'].left).toFixed(0)} Н, к себе ${hands['press.press'].back.toFixed(0)} Н (знак не устойчив)`,
+);
+
 
 
 // ── anthropometry: each athlete's lengths set the levers (render/rig.js, setSize) ──
