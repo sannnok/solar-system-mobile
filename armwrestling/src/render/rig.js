@@ -93,6 +93,13 @@ export const HANDLE = {
 export const CHEST_CENTRE = v3(-1.5, -0.8, -0.7);
 /** The hips, from the shoulder: the trunk turns about them, and leans about them when the shoulder moves. */
 export const HIP = v3(-1.3, -4.6, -1.5);
+/**
+ * The upper body's centre of mass ('T' frame): head, trunk and the other arm,
+ * 0.626 of the way from the hips to the middle of the shoulders (Winter 2009,
+ * the HAT segment). The middle of the shoulders is the chest's midline at
+ * shoulder height. An estimate for a squared stance.
+ */
+export const TRUNK_COM = HIP.clone().lerp(v3(-1.45, 0, 0), 0.626);
 
 const AX = v3(1, 0, 0);
 const AY = v3(0, 1, 0);

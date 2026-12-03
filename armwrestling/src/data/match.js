@@ -43,7 +43,7 @@
 import * as THREE from 'three';
 import { BASE_SIZE, Rig } from '../render/rig.js';
 import { ELBOW_RIGHT, tableLayout, touchPadFromElbow } from '../render/stage.js';
-import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, wrenchTorques } from './mechanics.js';
+import { JOINTS, SHOULDER_COORDS, demandsFromTorques, elbowMotion, handMotion, padLinks, trunkLoads, wrenchTorques } from './mechanics.js';
 import { ACTIONS, ACTION_MUSCLES, TYPICAL } from './strength.js';
 import { calibrate, holdWithMuscles, momentArms } from './muscleModel.js';
 
@@ -503,10 +503,11 @@ export class MatchSolver {
    * Solve a lock-up. `grip` is { depth, height, rotation, straps } (see
    * DEFAULT_GRIP); `pad: false` takes the elbow pads away, to compare;
    * `split` weighs the two intents in the contested direction (0.5: even);
-   * `sizeMe`, `sizeOpp` are each athlete's lengths in cm (render/rig.js, BASE_SIZE).
-   * Everything returned is in world space.
+   * `sizeMe`, `sizeOpp` are each athlete's lengths in cm (render/rig.js, BASE_SIZE);
+   * `trunk: false` skips what the trunks hold about the hips (a report), for
+   * the solves that only need the margin. Everything returned is in world space.
    */
-  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true, split = 0.5, sizeMe = null, sizeOpp = null }) {
+  solve({ me, opp, grip = DEFAULT_GRIP, capsMe, capsOpp, pad = true, split = 0.5, sizeMe = null, sizeOpp = null, trunk = true }) {
     const techMe = TECHNIQUES.find((t) => t.id === me);
     const techOpp = TECHNIQUES.find((t) => t.id === opp);
     const g = { ...DEFAULT_GRIP, ...grip };
@@ -541,7 +542,7 @@ export class MatchSolver {
     this.opp.rig.update(poseOpp);
     const facing = -nMe.dot(this.#palm(this.opp));
 
-    const statics = this.#statics(poseMe, poseOpp, { techMe, techOpp, g, at, capsMe, capsOpp, pad, split });
+    const statics = this.#statics(poseMe, poseOpp, { techMe, techOpp, g, at, capsMe, capsOpp, pad, split, trunk });
     return {
       settings: { me, opp, capsMe, capsOpp, pad, split },
       grip: g,
@@ -566,7 +567,7 @@ export class MatchSolver {
    * grip's zones, the pads and the humeri. solve() calls it at the settled
    * lock; boutPath() along the way a lock gives.
    */
-  #statics(poseMe, poseOpp, { techMe, techOpp, g, at, capsMe, capsOpp, pad, split }) {
+  #statics(poseMe, poseOpp, { techMe, techOpp, g, at, capsMe, capsOpp, pad, split, trunk = false }) {
     // The force goes through one world point, the centre of pressure halfway
     // between the two palms' bearing points; each hand carries it at the spot of
     // its own that sits there.
@@ -666,6 +667,15 @@ export class MatchSolver {
       winner: Math.abs(margin) < 0.03 ? 'even' : margin > 0 ? 'me' : 'opp',
       me: links(perMe, capsMe, fingers.me, padMe, s),
       opp: links(perOpp, capsOpp, fingers.opp, padOpp, s),
+      // What each trunk holds about the hips at that force, N·m (mechanics.js,
+      // trunkLoads): the arm's part, the upper body's weight and both. A report:
+      // the trunk's turns are not links yet. Only for the settled lock.
+      trunk: trunk
+        ? {
+            me: trunkLoads(this.me.rig, poseMe, bear.me, W.F.clone().multiplyScalar(s), W.M.clone().multiplyScalar(s), padMe.R.clone().multiplyScalar(s)),
+            opp: trunkLoads(this.opp.rig, poseOpp, bear.opp, W.F.clone().multiplyScalar(-s), W.M.clone().multiplyScalar(-s), padOpp.R.clone().multiplyScalar(s)),
+          }
+        : null,
     };
   }
 
@@ -707,14 +717,14 @@ export class MatchSolver {
   needs(settings, { target = 0.031, rounds = 6 } = {}) {
     const start = { ...TYPICAL, ...settings.capsMe };
     const caps = { ...start };
-    let result = this.solve({ ...settings, capsMe: caps });
+    let result = this.solve({ ...settings, capsMe: caps, trunk: false });
     for (let i = 0; i < rounds && result.margin < target; i++) {
       const k = (result.sOpp * (1 + target)) / result.newtons; // from the solved force to the one I must hold
       for (const d of result.me) {
         const need = d.share * k;
         if (need > 1) caps[d.action.id] = (caps[d.action.id] ?? d.action.typical) * need * 1.002;
       }
-      result = this.solve({ ...settings, capsMe: caps });
+      result = this.solve({ ...settings, capsMe: caps, trunk: false });
     }
     const list = ACTIONS.filter((a) => caps[a.id] > start[a.id] * 1.0001)
       .map((action) => ({ action, from: start[action.id], to: caps[action.id] }))
@@ -729,7 +739,7 @@ export class MatchSolver {
   sweep(settings, key, count = 13) {
     const p = GRIP_PARAMS.find((x) => x.id === key || x.key === key);
     const values = Array.from({ length: count }, (_, i) => p.min + ((p.max - p.min) * i) / (count - 1));
-    const margins = values.map((v) => this.solve({ ...settings, grip: { ...settings.grip, [key]: v } }).margin);
+    const margins = values.map((v) => this.solve({ ...settings, grip: { ...settings.grip, [key]: v }, trunk: false }).margin);
     return { key, values, margins };
   }
 

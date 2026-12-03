@@ -368,7 +368,7 @@ function solveMatch(sweeps = false) {
   showZones();
   matchPanel.render(result);
   // The verdict rests on the contested direction being an even mix of the two intents; show what 40/60 does.
-  const margins = [0.4, 0.6].map((split) => solver.solve({ ...matchSettings(), split }).margin).concat(result.margin);
+  const margins = [0.4, 0.6].map((split) => solver.solve({ ...matchSettings(), split, trunk: false }).margin).concat(result.margin);
   matchPanel.renderRange(Math.min(...margins), Math.max(...margins));
   if (sweeps) scheduleSweeps();
 }

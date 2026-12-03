@@ -65,6 +65,12 @@ UI text is in Russian, and so is the conversation with the user.
     is chosen by an LP (`data/lp.js`) to minimise the max share of the shoulder
     and trunk links, then their sum. The arm joints don't move the elbow, so the
     pad doesn't change them. Used by the match and the exercise weak panel.
+  - `trunkLoads`: what the trunk holds about the hips on `turn/bend/lean`
+    (N·m): the arm's part (hand wrench + pad R) and the upper body's weight
+    (`UPPER_BODY`: 80 kg × 0.628, at `TRUNK_COM`, Winter 2009). A report:
+    `solve()` returns it as `trunk` (skipped with `trunk: false` in sweeps,
+    needs and the verdict range); not in the verdict or the pad LP. The lint
+    checks it against moments about the hips.
 - `data/match.js`. The opponent is the same rig turned 180° about the vertical,
   not mirrored.
   - The grip is a lock: the hands meet web to web (thumb crotch on thumb

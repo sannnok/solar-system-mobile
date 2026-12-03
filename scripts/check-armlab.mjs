@@ -456,6 +456,60 @@ expect(
   ['turn', 'bend', 'lean'].map((q) => `${q}: вперёд ${sense[`me.${q}`].fwd.toFixed(1)}, влево ${sense[`me.${q}`].left.toFixed(1)}, вверх ${sense[`me.${q}`].up.toFixed(1)} дм/рад`).join('; '),
 );
 expect(worstPin < 1e-9, 'Локоть на подушке: поворот корпуса его не сдвигает, а явный корпус (withBody) ставит руку туда же', `до ${worstPin.toExponential(1)} дм`);
+// What the trunk holds about the hips (mechanics.js, trunkLoads), checked against moments about
+// the hips: the hand's force at the contact, its moment, the pad's push at the elbow, and the
+// upper body's weight at its centre of mass, each along the turn's own axis.
+const { TRUNK_COM } = await import('../armwrestling/src/render/rig.js');
+const { UPPER_BODY } = await import('../armwrestling/src/data/mechanics.js');
+const upperWeight = UPPER_BODY.share * UPPER_BODY.mass * 9.81;
+let worstHip = 0;
+let hipArms = 0;
+const hipRange = { turn: [0, 0], bend: [0, 0], lean: [0, 0] };
+let leanWeight = [Infinity, -Infinity];
+for (const a of TECHNIQUES) {
+  for (const b of TECHNIQUES) {
+    for (const grip of [{}, { depth: 0.1, height: 2 }, { depth: 0.9, height: -2, straps: true }]) {
+      const res = match(a.id, b.id, grip);
+      for (const [side, sign] of [['me', 1], ['opp', -1]]) {
+        const rig = solver[side].rig;
+        const still = { ...rig.withBody(res.poses[`${side}Rad`]), turn: 0, bend: 0, lean: 0 };
+        rig.update(still);
+        const hip = rig.root.localToWorld(SHOULDER_REST.clone().add(HIP));
+        const elbowAt = rig.forearm.getWorldPosition(new THREE.Vector3());
+        const com = rig.torso.localToWorld(TRUNK_COM.clone());
+        const F = res.wrench.F.clone().multiplyScalar(sign * res.newtons);
+        const Mo = res.wrench.M.clone().multiplyScalar(sign * res.newtons);
+        const R = res.pads[side];
+        const arm = Mo.clone()
+          .add(res.contact.clone().sub(hip).multiplyScalar(0.1).cross(F))
+          .add(elbowAt.clone().sub(hip).multiplyScalar(0.1).cross(R));
+        const own = com.clone().sub(hip).multiplyScalar(0.1).cross(new THREE.Vector3(0, -upperWeight, 0));
+        const t = res.trunk[side];
+        const scale = Math.max(1, ...TRUNK_TURNS.map((q) => Math.abs(t.total[q])));
+        for (const q of TRUNK_TURNS) {
+          const w = omegaOf(rig, still, q);
+          worstHip = Math.max(worstHip, Math.abs(w.dot(arm) - t.arm[q]) / scale, Math.abs(w.dot(own) - t.weight[q]) / scale);
+          hipRange[q] = [Math.min(hipRange[q][0], t.total[q]), Math.max(hipRange[q][1], t.total[q])];
+        }
+        leanWeight = [Math.min(leanWeight[0], t.weight.lean), Math.max(leanWeight[1], t.weight.lean)];
+        hipArms++;
+      }
+    }
+  }
+}
+const span = (q) => `${hipRange[q][0].toFixed(0)}…${hipRange[q][1].toFixed(0)}`;
+const sideLean = versus('side', 'side').trunk.me;
+const topLean = versus('top', 'top').trunk.me;
+expect(
+  leanWeight[0] > 0 && sideLean.arm.lean < 0 && sideLean.total.lean < 0 && topLean.total.lean > 0,
+  'Вес верха тела тянет корпус вперёд; в боковом рука (подушка под локтем перед тазом) запрокидывает его назад сильнее веса, в верхе наклоняет вперёд вместе с ним',
+  `вес вперёд ${leanWeight[0].toFixed(0)}…${leanWeight[1].toFixed(0)} Н·м; боковое: рука ${sideLean.arm.lean.toFixed(0)}, всего ${sideLean.total.lean.toFixed(0)}; верх: рука ${topLean.arm.lean.toFixed(0)}, всего ${topLean.total.lean.toFixed(0)}`,
+);
+expect(
+  worstHip < 1e-3,
+  'Корпус на таз: моменты по виртуальной работе совпадают с моментами силы кисти, подушки и веса верха тела относительно таза',
+  `${hipArms} рук, расхождение до ${(worstHip * 100).toExponential(1)}%; скрутка ${span('turn')}, вбок ${span('bend')}, вперёд ${span('lean')} Н·м`,
+);
 
 
 

@@ -14,11 +14,12 @@
  * horizontal adduction) and where the body holds the shoulder (bx, by, bz,
  * metres — so their generalised force comes out in newtons). The elbow sits on
  * its pad: the arm's joints never move it, the shoulder and the body do, and
- * the pad pushes back there (padLinks).
+ * the pad pushes back there (padLinks). The trunk's turns about the hips
+ * (TRUNK_COORDS) are reported apart (trunkLoads) and decide nothing yet.
  */
 
 import * as THREE from 'three';
-import { HANDLE } from '../render/rig.js';
+import { HANDLE, TRUNK_COM } from '../render/rig.js';
 import { linprog } from './lp.js';
 import { ACTIONS } from './strength.js';
 
@@ -28,6 +29,16 @@ export const BODY_COORDS = ['bx', 'by', 'bz'];
 /** Coordinates that move the elbow on its pad. */
 export const PADDED = [...SHOULDER_COORDS, ...BODY_COORDS];
 export const COORDS = [...JOINTS, ...PADDED];
+/** The trunk's turns about the hips (render/rig.js, trunk()): radians, so their loads are N·m. */
+export const TRUNK_COORDS = ['turn', 'bend', 'lean'];
+/**
+ * The upper body that leans on the hips: head, trunk and the other arm, 0.678
+ * of the body's mass for the HAT segment less 0.050 for the arm on the table
+ * (Winter 2009). The mass is a typical athlete's, an estimate: the app does not
+ * ask for it.
+ */
+export const UPPER_BODY = { mass: 80, share: 0.628 };
+const G = 9.81;
 /** Elbow on the pad, skin on vinyl: an estimate, not a measurement. */
 export const PAD_FRICTION = 0.5;
 const EPS = 1e-3;
@@ -96,15 +107,46 @@ export function jointDemands(rig, pose, resist, newtons, capacities) {
 }
 
 /** How the elbow moves per unit of each coordinate that moves it (world, rig units). */
-export function elbowMotion(rig, pose) {
+export function elbowMotion(rig, pose, coords = PADDED) {
+  return pointMotion(rig, pose, (r) => r.forearm.getWorldPosition(new THREE.Vector3()), coords);
+}
+
+/** How a point the rig gives (`where(rig)`, world) moves per unit of each coordinate. */
+function pointMotion(rig, pose, where, coords) {
   pose = rig.withBody(pose);
   const at = (p) => {
     rig.update(p);
-    return rig.forearm.getWorldPosition(new THREE.Vector3());
+    return where(rig);
   };
   const out = {};
-  for (const q of PADDED) out[q] = at({ ...pose, [q]: pose[q] + EPS }).sub(at({ ...pose, [q]: pose[q] - EPS })).divideScalar(2 * EPS);
+  for (const q of coords) out[q] = at({ ...pose, [q]: (pose[q] ?? 0) + EPS }).sub(at({ ...pose, [q]: (pose[q] ?? 0) - EPS })).divideScalar(2 * EPS);
   rig.update(pose);
+  return out;
+}
+
+/**
+ * The trunk's turns about the hips (TRUNK_COORDS), N·m, signed like
+ * wrenchTorques: + pulls towards +q (the chest to his left, a bend to his
+ * left, a lean forward).
+ *   arm     the opponent's wrench on the hand (F, newtons, world, at hand-local
+ *           `point`; M, N·m) and the pad's push R on the elbow;
+ *   weight  the upper body's own weight (UPPER_BODY) at its centre of mass;
+ *   total   both: what the trunk's muscles, the legs and the other hand on its
+ *           peg hold together.
+ * The bodies of statics: the arm's loads pass through the shoulder into the
+ * chest, and the chest stands on the hips. A report: nothing decides on it yet.
+ */
+export function trunkLoads(rig, pose, point, F, M, R, { mass = UPPER_BODY.mass } = {}) {
+  const hand = wrenchTorques(handMotion(rig, pose, point, TRUNK_COORDS), F, M);
+  const elbow = elbowMotion(rig, pose, TRUNK_COORDS);
+  const com = pointMotion(rig, pose, (r) => r.torso.localToWorld(TRUNK_COM.clone()), TRUNK_COORDS);
+  const weight = UPPER_BODY.share * mass * G;
+  const out = { arm: {}, weight: {}, total: {} };
+  for (const q of TRUNK_COORDS) {
+    out.arm[q] = hand[q] + DM * elbow[q].dot(R);
+    out.weight[q] = -DM * weight * com[q].y;
+    out.total[q] = out.arm[q] + out.weight[q];
+  }
   return out;
 }
 
@@ -191,7 +233,7 @@ const WORLD_AXES = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new 
  * so it is read off the actual motion — correct through mirrored parents,
  * where turning an axis vector would flip its sense.
  */
-export function handMotion(rig, pose, point) {
+export function handMotion(rig, pose, point, coords = COORDS) {
   pose = rig.withBody(pose);
   rig.update(pose);
   const centre = rig.hand.localToWorld(point.clone());
@@ -201,9 +243,9 @@ export function handMotion(rig, pose, point) {
     return locals.map((l) => rig.hand.localToWorld(l.clone()));
   };
   const out = {};
-  for (const q of COORDS) {
-    const plus = positions({ ...pose, [q]: pose[q] + EPS });
-    const minus = positions({ ...pose, [q]: pose[q] - EPS });
+  for (const q of coords) {
+    const plus = positions({ ...pose, [q]: (pose[q] ?? 0) + EPS });
+    const minus = positions({ ...pose, [q]: (pose[q] ?? 0) - EPS });
     const v = plus.map((p, i) => p.sub(minus[i]).divideScalar(2 * EPS));
     const w = new THREE.Vector3();
     WORLD_AXES.forEach((a, k) => w.add(a.clone().multiplyScalar(SPOKE).cross(v[k + 1].clone().sub(v[0]))));

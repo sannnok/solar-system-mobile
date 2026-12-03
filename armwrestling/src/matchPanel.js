@@ -16,6 +16,16 @@ const signed = (x) => {
 const num = (x) => String(Math.round(x * 100) / 100).replace('.', ',');
 const SVG = 'http://www.w3.org/2000/svg';
 
+/**
+ * What each trunk holds about the hips (data/match.js, trunk), mine/his, with
+ * the upper body's weight. Sizes only: which way is in the export. A report,
+ * not a link yet.
+ */
+function trunkText({ me, opp }) {
+  const pair = (q) => `${Math.round(Math.abs(me.total[q]))}/${Math.round(Math.abs(opp.total[q]))}`;
+  return `Корпус на тазу (с весом тела, в вердикт пока не входит): скрутка ${pair('turn')}, наклон вбок ${pair('bend')}, вперёд-назад ${pair('lean')} Н·м.`;
+}
+
 /** A native select: compact on a phone, and Telegram shows the system picker. */
 function picker(select, items, active, onPick) {
   select.replaceChildren(
@@ -343,7 +353,8 @@ export function createMatchPanel({ techniques, profiles, params, initial, on }) 
       el.zones.textContent =
         `Ты/он. Хват: ладонь ${n(z.palm)} · ${fingers} · большие ${n(z.thumbs)} кг. ` +
         `Локоть в подушку ${n(Math.max(0, pads.me.y))}/${n(Math.max(0, pads.opp.y))} кг. ` +
-        `Плечевая кость: кручение ${nm(bone.me.torsion)}/${nm(bone.opp.torsion)}, изгиб ${nm(bone.me.bending)}/${nm(bone.opp.bending)} Н·м.`;
+        `Плечевая кость: кручение ${nm(bone.me.torsion)}/${nm(bone.opp.torsion)}, изгиб ${nm(bone.me.bending)}/${nm(bone.opp.bending)} Н·м.` +
+        (result.trunk ? ` ${trunkText(result.trunk)}` : '');
     },
 
     /**

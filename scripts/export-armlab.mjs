@@ -35,12 +35,12 @@ register(
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const src = (p) => pathToFileURL(join(root, 'armwrestling/src', p)).href;
-const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST } = await import(src('render/rig.js'));
+const { Rig, BASE_SIZE, UPPER_LEN, SHOULDER, ELBOW, WRIST, HIP, TRUNK_COM } = await import(src('render/rig.js'));
 const { TABLE, TOUCH_SLANT } = await import(src('render/stage.js'));
 const { ACTIONS, ACTION_MUSCLES, TYPICAL } = await import(src('data/strength.js'));
 const { MUSCLES } = await import(src('data/anatomy.js'));
 const { EXERCISES, RHYTHM, effort, phaseAt, poseAt } = await import(src('data/exercises.js'));
-const { COORDS, PAD_FRICTION, jointDemands, elbowMotion, resistanceLoads, padLinks } = await import(src('data/mechanics.js'));
+const { COORDS, PAD_FRICTION, TRUNK_COORDS, UPPER_BODY, jointDemands, elbowMotion, resistanceLoads, padLinks } = await import(src('data/mechanics.js'));
 const M = await import(src('data/match.js'));
 const T = await import(src('data/tests.js'));
 
@@ -86,6 +86,10 @@ param('стол', 'peg diameter', r(TABLE.peg.radius * 20, 2), 'см', 'диам
 param('стол', 'peg height', r(TABLE.peg.height * 10, 1), 'см', 'высота штыря над столешницей', 'правило', WAF, 'render/stage.js');
 param('рука', 'upper arm length', r(UPPER_LEN * 10, 1), 'см', 'от центра плеча до центра локтя', 'оценка', 'стилизованная геометрия', 'render/rig.js');
 param('рука', 'elbow to wrist', r(WRIST.length() * 10, 1), 'см', 'от центра локтя до запястья (по оси предплечья)', 'оценка', 'стилизованная геометрия', 'render/rig.js');
+param('корпус', 'hips from shoulder', HIP.toArray().map((x) => r(x * 10, 1)).join(' / '), 'см', 'таз от центра правого плеча в покое (вправо / вверх / вперёд): ось поворотов корпуса', 'оценка', 'стилизованная геометрия', 'render/rig.js');
+param('корпус', 'upper body mass', UPPER_BODY.mass, 'кг', 'масса тела спортсмена для веса верха тела', 'оценка', 'приложение её не спрашивает', 'data/mechanics.js');
+param('корпус', 'upper body share', UPPER_BODY.share, 'доля массы', 'верх тела, опирающийся на таз: голова, туловище и другая рука', 'литература', 'Winter 2009: HAT 0,678 без руки на столе 0,050', 'data/mechanics.js');
+param('корпус', 'upper body centre of mass', TRUNK_COM.toArray().map((x) => r(x * 10, 1)).join(' / '), 'см', 'центр масс верха тела от центра правого плеча в покое: 0,626 пути от таза к середине плеч', 'литература + оценка', 'Winter 2009 (HAT); середина плеч и наклон — оценка для стойки', 'render/rig.js');
 param('рука', 'elbow centre over pad', 2.8, 'см', 'от центра локтя до поверхности подушки', 'оценка', 'мягкие ткани под локтём', 'render/overlays.js');
 param('схватка', 'PAD_DISTANCE', r(M.PAD_DISTANCE * 10, 1), 'см', 'между центрами локтей вдоль стола', 'оценка', 'не измерено', 'data/match.js');
 param('схватка', 'PAD_LATERAL', r(M.PAD_LATERAL * 10, 1), 'см', 'между локтями поперёк стола: каждый локоть на внутренней части своей подушки, в 2 см вправо от центральной линии (правила задают подушки, а не место локтя на них); в центрах подушек было бы 15,2 см, и кисти в замке разгибались бы ~1° на см', 'оценка', 'не измерено — по видео', 'data/match.js');
@@ -273,6 +277,16 @@ const matchCols = [
     [`${who}_humerus_axial_N`, 'Н', 'там же: осевая сила (+ растяжение к локтю)'],
     [`${who}_humerus_shear_N`, 'Н', 'там же: поперечная сила'],
   ]),
+  ...['me', 'opp'].flatMap((who) =>
+    TRUNK_COORDS.flatMap((q) => {
+      const what = { turn: 'скрутка (+ грудь влево, к его валику)', bend: 'наклон вбок (+ влево)', lean: 'наклон вперёд (+ вперёд)' }[q];
+      return [
+        [`${who}_trunk_${q}_arm_Nm`, 'Н·м', `${who === 'me' ? 'твой' : 'его'} корпус на таз, ${what}: от кисти и подушки (+ тянет в + сторону); только для сведения, в вердикт не входит`],
+        [`${who}_trunk_${q}_weight_Nm`, 'Н·м', 'там же: от веса верха тела'],
+        [`${who}_trunk_${q}_Nm`, 'Н·м', 'там же: всего, что держат мышцы корпуса, ноги и рука на рукояти'],
+      ];
+    }),
+  ),
   ...ids.map((id) => [`me_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на твоё звено ${id} в момент срыва`]),
   ...ids.map((id) => [`me_share_${id}`, 'доля', `то же как доля твоего максимума`]),
   ...ids.map((id) => [`opp_load_${id}`, 'Н·м, Н или Н для хвата', `нагрузка на звено ${id} соперника`]),
@@ -344,6 +358,7 @@ const row = (settings, meta) => {
       const h = res.humerus[who];
       return [r(h.torsion, 2), r(h.bending, 2), r(h.axial, 1), r(h.shear, 1)];
     }),
+    ...['me', 'opp'].flatMap((who) => TRUNK_COORDS.flatMap((q) => ['arm', 'weight', 'total'].map((k) => r(res.trunk[who][k][q], 2)))),
     ...ids.map((id) => link(res.me, id, 'torque')),
     ...ids.map((id) => link(res.me, id, 'share')),
     ...ids.map((id) => link(res.opp, id, 'torque')),
