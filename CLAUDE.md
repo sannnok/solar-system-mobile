@@ -276,6 +276,19 @@ UI text is in Russian, and so is the conversation with the user.
   with the body: the winner's shoulder follows the hand 7 cm (side), 17 cm
   (vs hook), 3–4 cm (vs top, press), trunk 8–28°; hooks and tops barely turn
   it (≤ 7°); shoulder IR in the break, median 21° (was 29°), in the pin ~55°.
+- Two match photos from the user (angles by eye; a reference, not a
+  calibration; `armwrestling/BIOMECHANICS.md` §14):
+  - Side against a biceps defence: the attacker's shoulder and arm went about
+    45° round the elbow towards the pad, trunk bent. The model's side vs hook:
+    36–38° (18–19 cm, trunk bend 27–28° of the 30° limit). Agrees.
+  - The defender stands nearly upright: true by construction (the loser's
+    trunk never turns), so this is no evidence. His free shoulder is a little
+    back (turn +): in the model 10° moves load onto shoulder IR (+5–9 points)
+    and costs him 1–2%, since IR strength has no angle dependence.
+  - A hook pinning with the body under the table: the model's hooker barely
+    turns (3–5°, shoulder 3 cm sideways, no drop) and IR does the pin (+54°).
+    A disagreement: no legs (the hips stay at standing height) and no pin
+    statics.
 - A confirmed bout artifact, old: where the margin along the path flips, the
   lock must turn back, and sometimes both limiting links shorten that way
   (the loser's, and one the winner moved yielding, e.g. supination); Hill
